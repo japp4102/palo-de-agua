@@ -1,6 +1,6 @@
 // El sistema Metro en la escena: vías, viaductos, torres y cables quietos, y los vehículos según el horario.
 // Los modelos son cajas propias a escala, sin logos: en el mapa se agrandan un poco de lejos para que se vean.
-import { crearMetro } from '../metro.js';
+import { BUS, carril, crearMetro } from '../metro.js';
 import { FORMACION, MALLAS } from './coches.js';
 import { RELIEVE, aX, aZ } from './geo.js';
 
@@ -54,15 +54,18 @@ export function crearCapaMetro(g, base, cancelar, terreno) {
         return { linea, p };
       }
       const fin = t.at(-1).m; const n = Math.ceil(fin / 45);
-      const p = Array.from({ length: n + 1 }, (_, k) => {
-        const m = (fin * k) / n; const q = metro.en(i, m);
+      // El bus sigue cada vértice de su calle; repartir puntos parejos le cortaría las esquinas.
+      const metros = linea.modo !== 'bus' ? Array.from({ length: n + 1 }, (_, k) => (fin * k) / n)
+        : [...t.slice(1).flatMap((b, j) => { const c = Math.ceil((b.m - t[j].m) / 15); return Array.from({ length: c }, (_, k) => t[j].m + ((b.m - t[j].m) * k) / c); }), fin];
+      const p = metros.map((m) => {
+        const q = metro.en(i, m);
         const alto = t[q.i].alto && t[Math.min(q.i + 1, t.length - 1)].alto;
-        return { m, x: aX(q.lon), z: aZ(q.lat), y0: suelo(q), alza: alto ? 0.0085 * E : 0 };
+        return { m, x: aX(q.lon), z: aZ(q.lat), y0: suelo(q), alza: alto ? 0.0085 * E : 0, calle: t[q.i].calle };
       });
       const ancho = linea.modo === 'tren' ? 5 : 2;
       p.forEach((q, k) => {
         let s = 0; let a = 0; let c = 0;
-        for (let j = Math.max(0, k - ancho); j <= Math.min(n, k + ancho); j += 1) { s += p[j].y0; a += p[j].alza; c += 1; }
+        for (let j = Math.max(0, k - ancho); j <= Math.min(p.length - 1, k + ancho); j += 1) { s += p[j].y0; a += p[j].alza; c += 1; }
         q.liso = s / c; q.sube = a / c;
       });
       return { linea, p };
@@ -92,7 +95,8 @@ export function crearCapaMetro(g, base, cancelar, terreno) {
         const [nx, nz] = [(-(b.z - a.z) / h) * lado, ((b.x - a.x) / h) * lado];
         let suelo = q.y0;
         for (const [o, u] of [[q, 0], [a, 0.25], [a, 0.5], [b, 0.25], [b, 0.5]]) for (const s of [-1, 0, 1]) suelo = Math.max(suelo, terreno.enMalla(q.x + (o.x - q.x) * u + nx * s, q.z + (o.z - q.z) * u + nz * s));
-        q.y = Math.max(q.liso + q.sube, suelo + q.sube) + 0.002;
+        // El bus rueda sobre la calzada pintada en el suelo: sin la altura de la vía, que de lado lo mostraba corrido.
+        q.y = linea.modo === 'bus' ? [-1, 0, 1].reduce((y, s) => Math.max(y, terreno.enMalla(q.x + nx * s, q.z + nz * s)), q.y0) + 0.0003 : Math.max(q.liso + q.sube, suelo + q.sube) + 0.002;
       });
     }
     const v = [];
@@ -134,15 +138,18 @@ export function crearCapaMetro(g, base, cancelar, terreno) {
     }
     // El balasto del tren a ras de suelo se pinta en la textura de las calles, para que la vía no quede sobre el agua del río.
     const bajos = caminos.flatMap(({ linea, p }, i) => (linea.modo === 'tren' && i % 2 === 0 ? p.slice(1).map((q, k) => [p[k], q]).filter(([a, q]) => a.sube < 0.002 * E && q.sube < 0.002 * E) : []));
-    const franja = new DataView(new ArrayBuffer(Math.max(1, bajos.length) * 10));
-    bajos.forEach(([a, q], k) => {
+    // Donde el bus va por un tramo sin calle dibujada se le pinta debajo una calzada angosta (clase 0, el mismo asfalto).
+    const sueltos = caminos.flatMap(({ linea, p }) => (linea.modo === 'bus' ? p.slice(1).map((q, k) => [p[k], q, 0]).filter(([a]) => !a.calle) : []));
+    const pintar = [...bajos.map(([a, q]) => [a, q, 3]), ...sueltos];
+    const franja = new DataView(new ArrayBuffer(Math.max(1, pintar.length) * 10));
+    pintar.forEach(([a, q, clase], k) => {
       [(a.x - RELIEVE.x0) / RELIEVE.ancho, (a.z - RELIEVE.z0) / RELIEVE.alto, (q.x - RELIEVE.x0) / RELIEVE.ancho, (q.z - RELIEVE.z0) / RELIEVE.alto].forEach((w, j) => franja.setUint16(k * 10 + j * 2, Math.round(Math.max(0, Math.min(1, w)) * 65535), true));
-      franja.setUint8(k * 10 + 8, 3);
+      franja.setUint8(k * 10 + 8, clase);
     });
     if (corredor) { g.soltar('VertexArray', corredor.v); g.soltar('Buffer', corredor.b); }
     tira ??= g.buffer(new Float32Array([0, -1, 1, -1, 0, 1, 1, 1]));
     const bf = g.buffer(new Uint8Array(franja.buffer));
-    corredor = { b: bf, n: bajos.length, v: g.malla([[0, tira, 2], [1, bf, 4, gl.UNSIGNED_SHORT, true, 10, 0, 1], [2, bf, 1, gl.UNSIGNED_BYTE, false, 10, 8, 1]]) };
+    corredor = { b: bf, n: pintar.length, v: g.malla([[0, tira, 2], [1, bf, 4, gl.UNSIGNED_SHORT, true, 10, 0, 1], [2, bf, 1, gl.UNSIGNED_BYTE, false, 10, 8, 1]]) };
     if (quietas) { g.soltar('VertexArray', quietas.v); g.soltar('Buffer', quietas.b); }
     const b = g.buffer(new Float32Array(v));
     quietas = { b, v: malla(b), n: v.length / FLOTANTES };
@@ -166,6 +173,13 @@ export function crearCapaMetro(g, base, cancelar, terreno) {
     const A = p[a]; const B = p[b];
     return { x: A.x + (B.x - A.x) * u, y: A.y + (B.y - A.y) * u, z: A.z + (B.z - A.z) * u, dx: B.x - A.x, dy: B.y - A.y, dz: B.z - A.z };
   };
+  const calleEn = (cam, m) => { const { p } = cam; let a = 0; let b = p.length - 1; while (b - a > 1) { const c = (a + b) >> 1; if (p[c].m <= m) a = c; else b = c; } return p[a].calle; };
+  /** Corrimiento del bus suavizado en unos 40 m, sin pasar nunca del que cabe donde está. */
+  const carrilEn = (cam, m, s) => {
+    let suma = 0;
+    for (let u = -2; u <= 2; u += 1) suma += Math.min(...[-2, -1, 0, 1, 2].map((v) => carril(calleEn(cam, m + (u + v) * 5), s)));
+    return suma / 5;
+  };
 
   return {
     get falla() { return falla; },
@@ -183,12 +197,18 @@ export function crearCapaMetro(g, base, cancelar, terreno) {
         if (Math.hypot(c.x - foco[0], c.z - foco[2]) > alcance) continue;
         // De lejos crecen para que se vean; de cerca van a su tamaño.
         const d = Math.hypot(c.x - ojo[0], c.y - ojo[1], c.z - ojo[2]);
-        const s = modo === 'cable' ? Math.max(1.1, Math.min(8, d * 2.2)) : Math.max(1, Math.min(5.5, d * 1.1));
+        const s = modo === 'cable' ? Math.max(1.1, Math.min(8, d * 2.2)) : Math.max(1, Math.min(modo === 'bus' ? BUS.escala : 5.5, d * 1.1));
         for (const [malla2, corre, atras] of FORMACION[modo]) {
           const m = moviles[malla2];
           if (m.n >= TOPES) continue;
-          const q = punto(cam, Math.max(0, v.m + corre * Math.max(1, s * 0.4)));
+          const en = Math.max(0, v.m + corre * Math.max(1, s * 0.4));
+          const q = punto(cam, en);
           const h = Math.hypot(q.dx, q.dz) || 1e-6;
+          if (modo === 'bus') {
+            // El sombreador de los coches corre todo bus s * 0,00195 km a la derecha: aquí se compensa para dejarlo en su carril.
+            const corrido = carrilEn(cam, en, s) / 1000 - s * 0.00195;
+            q.x -= (q.dz / h) * corrido; q.z += (q.dx / h) * corrido;
+          }
           m.datos.set([q.x, q.y, q.z, atras ? -1 : 1, s, Math.atan2(q.dz, q.dx), modo === 'cable' ? 0 : Math.atan2(q.dy, h), MODO[modo], ...color, LARGO[malla2]], m.n * FLOTANTES);
           m.n += 1;
         }

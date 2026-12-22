@@ -1,20 +1,24 @@
 """Horario compacto del sistema Metro para la escena: docs/geo/metro.json.
 
 Fuentes: GTFS 2025 de los datos abiertos del Metro de Medellin (salidas, orden de paradas y trazado de los buses) y
-OpenStreetMap (trazado de trenes, tranvia y cables). Uso: python geo/metro_datos.py [CARPETA_FUENTES]
+OpenStreetMap (trazado de trenes, tranvia y cables, y las calles a las que se ajustan los buses).
+Uso: python geo/metro_datos.py [CARPETA_FUENTES]
 (por defecto, la carpeta que contiene al repositorio)
 
 El GTFS pone 3 segundos de parada en todas partes. En las lineas A, B y T eso acorta el viaje (A: 27 min) y ademas los
 recorridos parciales de la A traen otros tiempos. Aqui se usa el tiempo de marcha del recorrido completo y se reparte la
 parada para que el total de lo que dicen las horas por estacion del sitio del Metro (diciembre de 2026).
 """
-import collections, csv, io, json, math, sys, zipfile
+import collections, csv, heapq, io, json, math, sys, zipfile
 from pathlib import Path
 
 FUENTES = Path(sys.argv[1]) if len(sys.argv) > 1 else Path(__file__).resolve().parent.parent.parent
 SALIDA = Path(__file__).resolve().parent.parent / "docs" / "geo" / "metro.json"
 KX, KZ = 110600.0, 111200.0
 TOTAL = {"LA": 37.5, "LB": 10.5, "TA": 17.8}          # minutos de punta a punta
+PASO, CERCA, PREFIERE = 25, 35, 25                     # buses: metros entre muestras, radio para buscar calle y metros de calle
+# comun que pesan como un punto de costo frente al carril del Metroplus
+MEDIA = {1: 3.2, 2: 5.0, 3: 7.5}                      # media calzada dibujada en metros (la de sombreadores.js)
 LINEAS = [("LA", "A", "Línea A", "tren", "0960A7"), ("LB", "B", "Línea B", "tren", "F18F06"), ("TA", "T", "Tranvía de Ayacucho", "tranvia", "00933E"),
           ("LH", "H", "Cable H", "cable", "E5097E"), ("LJ", "J", "Cable J", "cable", "FECC0B"), ("LK", "K", "Cable K", "cable", "CBD308"),
           ("LL", "L", "Cable L (Arví)", "cable", "A36A18"), ("LM", "M", "Cable M", "cable", "7030A0"), ("LP", "P", "Cable P (Picacho)", "cable", "E20026"),
@@ -83,6 +87,201 @@ def ubicar(linea, est):
     return s, max(min(d for d, k in o if abs(k - q) < 0.01) for o, q in zip(opciones, s)), ac[-1]
 
 
+class Calles:
+    """Las calles de OSM: las que se dibujan (las mismas de escena_datos.py) y la red por donde puede ir un bus."""
+
+    def __init__(self):
+        vias = {}
+        for a in ("calles.json", "occidente/calles-1.json", "occidente/calles-2.json"):
+            for e in json.load(open(FUENTES / "_fuentes-osm" / a, encoding="utf8"))["elements"]:
+                vias[e["id"]] = e
+        self.dibujo, self.red, self.sale, self.arcos = collections.defaultdict(list), collections.defaultdict(list), collections.defaultdict(list), []
+        for e in vias.values():
+            g = e["tags"]
+            t = g["highway"]
+            if t in ("footway", "path", "steps", "cycleway", "proposed", "construction", "corridor"):
+                continue
+            clase = 3 if t.split("_")[0] in ("motorway", "trunk", "primary") else 2 if t in ("secondary", "tertiary") else 1
+            sentido = g.get("oneway") or ("yes" if g.get("junction") in ("roundabout", "circular") else "no")
+            doble = sentido not in ("yes", "-1")
+            p = [(n, m((q["lat"], q["lon"]))) for n, q in zip(e["nodes"], e["geometry"]) if q]
+            if sentido == "-1":
+                p.reverse()
+            for (na, a), (nb, b) in zip(p, p[1:]):
+                self._poner(self.dibujo, a, b, (a, b, MEDIA[clase], clase, doble))
+                if t in ("pedestrian", "platform", "track", "elevator", "ladder", "bridleway", "raceway", "rest_area") or a == b:
+                    continue
+                # En OSM parte del carril del Metroplus no es highway=busway sino service: se reconoce por el nombre.
+                carril = t == "busway" or g.get("name") == "Metroplús"
+                peso = 0.6 if carril else 1.5 if t == "service" else 1.0
+                for u, v, pu, pv in [(na, nb, a, b)] + ([(nb, na, b, a)] if doble else []):
+                    k = len(self.arcos)
+                    self.arcos.append((u, v, pu, pv, dist(pu, pv), peso))
+                    self.sale[u].append(k)
+                    self._poner(self.red, pu, pv, k)
+
+    @staticmethod
+    def _poner(rejilla, a, b, cosa):
+        for i in range(int(min(a[0], b[0]) // 100) - 1, int(max(a[0], b[0]) // 100) + 2):
+            for j in range(int(min(a[1], b[1]) // 100) - 1, int(max(a[1], b[1]) // 100) + 2):
+                rejilla[i, j].append(cosa)
+
+    def codigo(self, a, b):
+        """0 si el pedazo a-b se sale de la calzada dibujada; si no, clase de la calle (1 a 3), mas 3 si es de doble sentido."""
+        peor = 0
+        n = max(1, math.ceil(dist(a, b) / 3))
+        for i in range(n + 1):
+            q = (a[0] + (b[0] - a[0]) * i / n, a[1] + (b[1] - a[1]) * i / n)
+            hay = [(dist(q, proyectar(q, u, v)[0]), media, clase, doble) for u, v, media, clase, doble in self.dibujo.get((int(q[0] // 100), int(q[1] // 100)), ())]
+            dentro = [(d / media, clase + 3 * doble) for d, media, clase, doble in hay if d <= media]
+            if not dentro:
+                return 0
+            c = min(dentro)[1]
+            if not peor or (c - 1) % 3 < (peor - 1) % 3 or ((c - 1) % 3 == (peor - 1) % 3 and c > peor):
+                peor = c                                      # manda la mas angosta, y en empate la de doble sentido
+        return peor
+
+    def ruta(self, desde, hasta, tope):
+        """Camino mas barato del arco `desde` al arco `hasta` sin voltearse en U: (metros, costo, puntos intermedios)."""
+        u0, v0 = self.arcos[desde][:2]
+        cola, visto = [(0.0, 0.0, desde, ())], set()
+        while cola:
+            costo, largo, k, pasos = heapq.heappop(cola)
+            if k in visto:
+                continue
+            visto.add(k)
+            u, v = self.arcos[k][:2]
+            for s in self.sale[v]:
+                if self.arcos[s][1] == u:
+                    continue
+                if s == hasta:
+                    return largo, costo, [self.arcos[q][2] for q in pasos + (s,)]
+                l = largo + self.arcos[s][4]
+                if l <= tope and s not in visto:
+                    heapq.heappush(cola, (costo + self.arcos[s][4] * self.arcos[s][5], l, s, pasos + (s,)))
+        return None
+
+
+def proyectar(q, a, b):
+    """Punto de a-b mas cercano a q, y en que parte del tramo cae (0 a 1)."""
+    dx, dy = b[0] - a[0], b[1] - a[1]
+    l2 = dx * dx + dy * dy
+    t = max(0.0, min(1.0, ((q[0] - a[0]) * dx + (q[1] - a[1]) * dy) / l2)) if l2 else 0.0
+    return (a[0] + dx * t, a[1] + dy * t), t
+
+
+def sin_regresos(p, paradas):
+    """Quita uno a uno los puntos donde el recorrido se regresa, salvo los que una parada necesita (quedaria a mas de 40 m).
+    Sirve para la forma del GTFS, que trae puntos fuera de orden, y para el trazo ya ajustado."""
+    p, i = list(p), 1
+    while i < len(p) - 1:
+        a, b, c = p[i - 1], p[i], p[i + 1]
+        v, w = (b[0] - a[0], b[1] - a[1]), (c[0] - b[0], c[1] - b[1])
+        regresa = v[0] * w[0] + v[1] * w[1] < -0.7 * math.hypot(*v) * math.hypot(*w)
+        resto = p[:i] + p[i + 1:]
+        if regresa and all(dist(b, q) > 80 or min(dist(q, proyectar(q, x, y)[0]) for x, y in zip(resto, resto[1:])) <= 40 for q in paradas):
+            p, i = resto, max(1, i - 1)
+        else:
+            i += 1
+    return p
+
+
+def emparejar(calles, forma, paradas):
+    """Ajusta la forma del GTFS (lat, lon) a las calles: el recorrido que menos cuesta, punto a punto cada PASO metros
+    (modelo oculto de Markov). Cuesta alejarse de la forma, rodear y salirse de la red; el busway cuesta menos."""
+    p = [m(q) for q in forma]
+    p = sin_regresos(p, paradas)
+    muestras = [p[0]]
+    for a, b in zip(p, p[1:]):
+        n = max(1, math.ceil(dist(a, b) / PASO))
+        muestras += [(a[0] + (b[0] - a[0]) * i / n, a[1] + (b[1] - a[1]) * i / n) for i in range(1, n + 1) if a != b]
+    capas = []
+    for i, q in enumerate(muestras):
+        a, b = muestras[max(0, i - 2)], muestras[min(len(muestras) - 1, i + 2)]
+        rumbo = math.atan2(b[1] - a[1], b[0] - a[0])
+        cand = []
+        for k in calles.red.get((int(q[0] // 100), int(q[1] // 100)), ()):
+            u, v, pu, pv, largo, peso = calles.arcos[k]
+            x, t = proyectar(q, pu, pv)
+            d = dist(q, x)
+            giro = abs((math.atan2(pv[1] - pu[1], pv[0] - pu[0]) - rumbo + math.pi) % (2 * math.pi) - math.pi)
+            if d <= CERCA and giro < math.radians(100):
+                cand.append(((d * (0.6 if peso < 1 else 1) / 8) ** 2 + (giro / 1.2) ** 2, k, t, x))
+        cand = sorted(cand)[:8]
+        cand.append(((CERCA / 8) ** 2 + 3, None, 0, q))        # fuera de la red: se queda la forma del GTFS
+        capas.append(cand)
+    costo = [c[0] for c in capas[0]]
+    atras = []
+    for i in range(1, len(capas)):
+        recto = dist(muestras[i - 1], muestras[i])
+        nuevo, fila = [], []
+        for e, k, t, x in capas[i]:
+            mejor = (1e18, 0, [])
+            for j, (_, k0, t0, x0) in enumerate(capas[i - 1]):
+                if costo[j] >= mejor[0]:
+                    continue
+                via = []
+                if k is None or k0 is None:
+                    paso = 0 if k is None and k0 is None else abs(dist(x0, x) - recto) / 5 + 4
+                elif k == k0 and t >= t0 - 8 / max(1, calles.arcos[k][4]):
+                    largo = max(0, t - t0) * calles.arcos[k][4]
+                    paso = abs(largo - recto) / 6 + largo * (calles.arcos[k][5] - 0.6) / PREFIERE
+                else:
+                    r = calles.ruta(k0, k, 3 * PASO + 60)
+                    if not r:
+                        continue
+                    antes, ahora = (1 - t0) * calles.arcos[k0][4], t * calles.arcos[k][4]
+                    paso = abs(r[0] + antes + ahora - recto) / 6 + (r[1] - 0.6 * r[0] + antes * (calles.arcos[k0][5] - 0.6) + ahora * (calles.arcos[k][5] - 0.6)) / PREFIERE
+                    via = r[2]
+                if costo[j] + paso < mejor[0]:
+                    mejor = (costo[j] + paso, j, via)
+            nuevo.append(mejor[0] + e)
+            fila.append(mejor[1:])
+        costo = nuevo
+        atras.append(fila)
+    j = min(range(len(costo)), key=costo.__getitem__)
+    camino = []
+    for i in range(len(capas) - 1, -1, -1):
+        _, k, _, x = capas[i][j]
+        camino.append((x, k is None))
+        if i:
+            j, via = atras[i - 1][j]
+            camino += [(q, False) for q in reversed(via)]
+    camino.reverse()
+    # Lo que quedo fuera de la red se suaviza con sus vecinos (promedio de 5 puntos).
+    suave = [x if not fuera else tuple(sum(camino[k][0][c] for k in range(max(0, i - 2), min(len(camino), i + 3))) / (min(len(camino), i + 3) - max(0, i - 2)) for c in (0, 1))
+             for i, (x, fuera) in enumerate(camino)]
+    # Sin devolverse. Los puntos pegados se juntan antes para que un giro corto no se esconda entre ellos.
+    limpio = []
+    for q in suave:
+        if not limpio or dist(q, limpio[-1]) >= 3:
+            limpio.append(q)
+    return [(y / KZ, x / KX) for x, y in sin_regresos(limpio, paradas)]
+
+
+def calzada(calles, c, paradas):
+    """Redondea el trazo del bus, lo parte en pedazos de 20 m o menos, marca cada uno con su calle y quita lo que sobra."""
+    r = []
+    for a, b in zip(c, c[1:]):
+        n = max(1, math.ceil(dist(m(a), m(b)) / 20))
+        r += [(round((a[0] + (b[0] - a[0]) * i / n) * 1e5), round((a[1] + (b[1] - a[1]) * i / n) * 1e5)) for i in range(n)]
+    r.append((round(c[-1][0] * 1e5), round(c[-1][1] * 1e5)))
+    r = [q for i, q in enumerate(r) if not i or q != r[i - 1]]
+    xy = [m((a / 1e5, b / 1e5)) for a, b in r]
+    cod = [calles.codigo(a, b) for a, b in zip(xy, xy[1:])]
+    quedan, i = [0], 0
+    while i < len(cod):
+        j = i + 1                                   # estira mientras sea la misma calle y la recta no se aparte 0,8 m
+        while j < len(cod) and cod[j] == cod[i] and dist(xy[i], xy[j + 1]) <= 60 and all(dist(xy[k], proyectar(xy[k], xy[i], xy[j + 1])[0]) < 0.8 for k in range(i + 1, j + 1)) and calles.codigo(xy[i], xy[j + 1]) == cod[i]:
+            j += 1
+        quedan.append(j)
+        i = j
+    fin = sin_regresos([xy[k] for k in quedan], paradas)         # al simplificar puede aparecer otro regreso
+    r = [r[k] for k in quedan if xy[k] in fin]
+    xy = [m((a / 1e5, b / 1e5)) for a, b in r]
+    return [(a / 1e5, b / 1e5) for a, b in r], [calles.codigo(a, b) for a, b in zip(xy, xy[1:])]
+
+
 def main():
     viaje = {x["trip_id"]: x for x in tabla("trips")}
     par = {x["stop_id"]: (float(x["stop_lat"]), float(x["stop_lon"])) for x in tabla("stops")}
@@ -114,6 +313,7 @@ def main():
             est.append([NOMBRES[k], round(par[k][0], 5), round(par[k][1], 5)])
         return nest[k]
     base = {}
+    calles, con_calle = Calles(), []
     for l in ids:
         for d in (0, 1):
             g = [(len(k[3]), len(v), k[3], v) for k, v in grupos.items() if k[0] == l and k[1] == d]
@@ -136,6 +336,18 @@ def main():
                 c = limpiar([(a, b) for _, a, b in sorted(formas[v[0][2]])])
                 if dist(m(c[0]), e[0]) > dist(m(c[-1]), e[0]):
                     c.reverse()
+            cod = []
+            if l[1] in "12O":            # buses: la forma del GTFS se ajusta a las calles
+                c, cod = calzada(calles, emparejar(calles, c, e), e)
+                sin = sum(dist(m(a), m(b)) for a, b, x in zip(c, c[1:], cod) if not x)
+                print(l, d, f"sin calle dibujada {sin:.0f} m")
+            rle2 = []
+            for x in cod:
+                if rle2 and rle2[-2] == x:
+                    rle2[-1] += 1
+                else:
+                    rle2 += [x, 1]
+            con_calle.append(rle2)
             k, desvio, largo = ubicar(c, e)
             vel = max((b - a) / t * 3.6 for a, b, t in zip(k, k[1:], marcha))
             print(l, d, f"{n} paradas, {largo / 1000:.1f} km, desvio max {desvio:.0f} m, parada {parada:.0f} s, total {(sum(marcha) + parada * (n - 2)) / 60:.1f} min, tramo mas rapido {vel:.0f} km/h")
@@ -192,6 +404,9 @@ def main():
             km, mar = k[i0:i0 + len(paradas)], marcha[i0:i0 + len(paradas) - 1]
         else:                                                    # recorrido con otras paradas: se ubica aparte
             forma = limpiar([(a, b) for _, a, b in sorted(formas[v[0][2]])])
+            if ids.index(l) >= ids.index("L1"):                  # el bus se dibuja sobre el trazo ajustado
+                q = trazos[lugar[l, d]]
+                forma = [(sum(q[0:i + 1:2]) / 1e5, sum(q[1:i + 2:2]) / 1e5) for i in range(0, len(q), 2)]
             km, desvio, _ = ubicar(forma, [m(par[q]) for q in paradas])
             mar = [max(q - 5, q * 0.6) for q in v[0][1]]
             print("  aparte", l, d, s, paradas[0], ">", paradas[-1], len(paradas), f"desvio {desvio:.0f} m")
@@ -207,7 +422,7 @@ def main():
             else:
                 rle += [b - a, 1]
         viajes.append([ids.index(l), lugar[l, d], s, [estacion(q) for q in paradas], [round(q) for q in km], llega, round(parada), rle])
-    D = {"vigencia": "2025-12-31", "lineas": [list(l[1:]) for l in LINEAS], "estaciones": est, "trazos": trazos, "altos": altos, "viajes": viajes}
+    D = {"vigencia": "2025-12-31", "lineas": [list(l[1:]) for l in LINEAS], "estaciones": est, "trazos": trazos, "altos": altos, "calzada": con_calle, "viajes": viajes}
     SALIDA.write_text(json.dumps(D, ensure_ascii=False, separators=(",", ":")), encoding="utf8")
     import gzip
     print(len(est), "estaciones,", len(viajes), "recorridos,", SALIDA.stat().st_size, "bytes,", len(gzip.compress(SALIDA.read_bytes())), "comprimido")

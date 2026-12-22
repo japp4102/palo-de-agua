@@ -1,5 +1,5 @@
 import test from 'node:test'; import assert from 'node:assert/strict'; import { readFileSync } from 'node:fs';
-import { cierraArvi, crearMetro, festivos, horarioEspecial } from '../docs/metro.js';
+import { BUS, carril, cierraArvi, crearMetro, festivos, horarioEspecial, mediaCalzada } from '../docs/metro.js';
 import { textosDe } from '../docs/escena/idioma.js'; import * as N from '../docs/nucleo.js';
 const M = crearMetro(JSON.parse(readFileSync(new URL('../docs/geo/metro.json', import.meta.url))));
 const t = (s) => Date.parse(`${s}-05:00`); const L = (id) => M.lineas.findIndex((l) => l.id === id);
@@ -78,4 +78,71 @@ test('buscar una estación del Metro por su nombre', () => {
 });
 test('cierraArvi: martes entre semana sí; martes festivo y los demás días, no', () => {
   assert.ok(cierraArvi(t('2026-12-22T00:05:00'))); assert.ok(cierraArvi(t('2026-12-22T23:55:00'))); assert.ok(!cierraArvi(t('2026-12-23T00:05:00'))); assert.ok(!cierraArvi(t('2026-12-08T10:00:00')), '8 de diciembre es festivo');
+});
+
+// Los buses contra las calles que de verdad se dibujan: docs/geo/vias (x0 z0 x1 z1 sobre toda la caja, y la clase).
+const ANCHO = 0.72 * 110600; const ALTO = 0.63 * 111200; // caja de CAJA en metros
+const buses = M.trazos.map((p, k) => ({ p, linea: M.lineas[Math.floor(k / 2)] })).filter((q) => q.linea.modo === 'bus');
+const aMetros = (q) => [(q.lon + 75.92) * 110600, (6.62 - q.lat) * 111200];
+const cuadros = new Map();
+function cuadro(x, z) {
+  const clave = `${z}_${x}`;
+  if (!cuadros.has(clave)) {
+    const r = [];
+    try {
+      const b = readFileSync(new URL(`../docs/geo/vias/${clave}.bin`, import.meta.url));
+      for (let i = 0; i + 10 <= b.length; i += 10) r.push([b.readUInt16LE(i) / 65535 * ANCHO, b.readUInt16LE(i + 2) / 65535 * ALTO, b.readUInt16LE(i + 4) / 65535 * ANCHO, b.readUInt16LE(i + 6) / 65535 * ALTO, [3.2, 5, 7.5][b[i + 8]]]);
+    } catch { /* cuadro sin calles */ }
+    cuadros.set(clave, r);
+  }
+  return cuadros.get(clave);
+}
+/** Cuánto se sale el punto de la calzada más favorable, en metros (0 o menos: está adentro). */
+function fuera([x, z]) {
+  let m = 1e9;
+  for (const [ax, az, bx, bz, media] of cuadro(Math.floor((x / ANCHO) * 24), Math.floor((z / ALTO) * 24))) {
+    const dx = bx - ax; const dz = bz - az; const u = Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / (dx * dx + dz * dz || 1)));
+    m = Math.min(m, Math.hypot(x - ax - dx * u, z - az - dz * u) - media);
+  }
+  return m;
+}
+test('los buses van dentro de la calzada dibujada, salvo en los tramos marcados sin calle', () => {
+  assert.equal(buses.length, 6);
+  for (const { p, linea } of buses) {
+    let sin = 0; let peor = -1e9;
+    for (let i = 0; i + 1 < p.length; i += 1) {
+      const a = aMetros(p[i]); const b = aMetros(p[i + 1]); const l = Math.hypot(b[0] - a[0], b[1] - a[1]);
+      if (!p[i].calle) { sin += l; continue; }
+      for (let k = 0, n = Math.max(1, Math.ceil(l / 5)); k <= n; k += 1) peor = Math.max(peor, fuera([a[0] + ((b[0] - a[0]) * k) / n, a[1] + ((b[1] - a[1]) * k) / n]));
+    }
+    console.log(linea.id, 'sin calle', Math.round(sin), 'm; peor', peor.toFixed(1));
+    assert.ok(peor <= 1.3, `${linea.id}: ${peor} m fuera`); // 1,3 m: los cuadros redondean a 1,2 m
+    assert.ok(sin <= (linea.id === 'O' ? 900 : 400), `${linea.id}: ${sin} m sin calle`); // tope: que la lista no tape un mal ajuste
+  }
+});
+test('el trazo de los buses es continuo y las paradas avanzan sobre él', () => {
+  for (const { p } of buses) for (let i = 1; i < p.length; i += 1) assert.ok(p[i].m > p[i - 1].m && p[i].m - p[i - 1].m <= 62, `salto en ${i}`);
+  const d = JSON.parse(readFileSync(new URL('../docs/geo/metro.json', import.meta.url)));
+  for (const v of d.viajes) if (M.lineas[v[0]].modo === 'bus') assert.ok(v[4].every((m, i) => !i || m > v[4][i - 1]) && v[4].at(-1) <= M.trazos[v[1]].at(-1).m + 20);
+});
+test('el trazo de los buses no se devuelve, salvo en la entrada a Industriales', () => {
+  const excepciones = [];
+  const d = JSON.parse(readFileSync(new URL('../docs/geo/metro.json', import.meta.url)));
+  buses.forEach(({ p }) => {
+    const k = M.trazos.indexOf(p);
+    const paradas = d.viajes.filter((v) => v[1] === k).flatMap((v) => v[3]).map((e) => aMetros(M.estaciones[e]));
+    for (let i = 1; i + 1 < p.length; i += 1) {
+      const [a, b, c] = [p[i - 1], p[i], p[i + 1]].map(aMetros);
+      const v = [b[0] - a[0], b[1] - a[1]]; const w = [c[0] - b[0], c[1] - b[1]];
+      if (Math.min(Math.hypot(...v), Math.hypot(...w)) >= 60 || v[0] * w[0] + v[1] * w[1] >= -0.7 * Math.hypot(...v) * Math.hypot(...w)) continue;
+      assert.ok(paradas.some((q) => Math.hypot(q[0] - b[0], q[1] - b[1]) <= 80), `trazo ${k}: se devuelve en ${p[i].lat}, ${p[i].lon}`);
+      excepciones.push(`${k} ${p[i].lat},${p[i].lon}`);
+    }
+  });
+  // Una sola: la línea 1 entra y sale de Industriales por el mismo punto.
+  assert.ok(excepciones.length <= 1, excepciones.join(' | '));
+});
+test('el bus corrido a su carril no se sale de la calzada', () => {
+  for (let c = 0; c <= 6; c += 1) for (let e = 1; e <= BUS.escala; e += 0.1) assert.ok(carril(c, e) + BUS.medio * e <= mediaCalzada(c) + 1e-9, `${c} ${e}`);
+  assert.equal(carril(1, 1), 0); assert.ok(carril(4, 1) > 1.5);
 });

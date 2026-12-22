@@ -17,6 +17,9 @@ node geo/evaluar.mjs medida            # error de la búsqueda (ajuste | medida,
 node --test pruebas/direcciones.test.mjs
 ```
 
+`metro_datos.py` ajusta los buses (Metroplús 1 y 2 y línea O) a las calles de OpenStreetMap, y donde no hay calle dibujada conserva el trazo del
+GTFS y la escena pinta debajo una calzada angosta. Lo que se ve del Metro sigue siendo el horario programado, no la posición en vivo.
+
 Los datos derivados de OpenStreetMap se publican con ODbL: © OpenStreetMap contributors.
 
 ## Cómo se ubica una dirección
