@@ -38,6 +38,16 @@ function dias(ms) {
   return [0, 1].map((atras) => ({ tipo: servicio(new Date((hoy - atras) * 864e5)), sinArvi: mantenimiento(new Date((hoy - atras) * 864e5)), t: s - (hoy - atras) * DIA, base: ((hoy - atras) * DIA - BOGOTA) * 1000 }));
 }
 
+/** Media calzada dibujada en metros según el código de calle de un tramo de bus. Sin calle (0) se dibuja una local. */
+export const mediaCalzada = (codigo) => [3.2, 5, 7.5][codigo ? (codigo - 1) % 3 : 0];
+/** Medio ancho del bus en metros y lo más que crece de lejos: así cabe en la calzada más angosta. */
+export const BUS = Object.freeze({ medio: 1.275, escala: 2.2 });
+/**
+ * Metros a la derecha del eje por donde va un bus agrandado s veces: por el centro en un solo sentido (códigos 1 a 3);
+ * en doble sentido (4 a 6) o sin calle, a la derecha sin salirse de la calzada.
+ */
+export const carril = (codigo, s) => (codigo >= 1 && codigo <= 3 ? 0 : Math.max(0, Math.min(1.95 * s, mediaCalzada(codigo) - BUS.medio * s)));
+
 /** Primer índice con v[i] > x. */
 const despues = (v, x) => { let a = 0; let b = v.length; while (a < b) { const m = (a + b) >> 1; if (v[m] <= x) a = m + 1; else b = m; } return a; };
 /** Avance entre dos paradas: arranca y frena suave en los trenes; los cables van parejos. */
@@ -48,11 +58,13 @@ export function crearMetro(d) {
   const estaciones = d.estaciones.map(([nombre, lat, lon]) => ({ nombre, lat, lon, lineas: new Set() }));
   const trazos = d.trazos.map((plano, k) => {
     const altos = new Set(d.altos?.[k]);
+    // Solo los buses traen con qué calle va cada tramo: pares código, cuántos tramos seguidos.
+    const calles = (d.calzada?.[k] ?? []).flatMap((c, i, r) => (i % 2 ? [] : Array(r[i + 1]).fill(c)));
     const p = [];
     let lat = 0; let lon = 0; let m = 0;
     for (let i = 0; i < plano.length; i += 2) {
       lat += plano[i]; lon += plano[i + 1];
-      const q = { lat: lat / 1e5, lon: lon / 1e5, alto: altos.has(i / 2) };
+      const q = { lat: lat / 1e5, lon: lon / 1e5, alto: altos.has(i / 2), calle: calles[i / 2] ?? 0 };
       const a = p.at(-1);
       if (a) m += Math.hypot((q.lat - a.lat) * 111200, (q.lon - a.lon) * 110600);
       p.push({ ...q, m });

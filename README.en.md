@@ -32,6 +32,7 @@ The page is HTML, CSS and JavaScript with no dependencies. A Node collector save
 | Streets, rivers, parks and boundaries | OpenStreetMap | Map |
 | Buildings | Municipal land registries, OpenStreetMap and Microsoft | Map. Height comes from registered floors or is estimated |
 | Metro, tram, cable cars and buses | 2025 timetable in Metro de Medellín's open data | Scheduled. Not the real position |
+| Forest, trees and grass | ESA WorldCover 2021 and OpenStreetMap | 2021 satellite land cover. The position of each tree is approximate |
 | Relief | Terrain Tiles | Map |
 
 Lightning is off in this version: the map does not show it and the legend says so. Set the repository variable `RAYOS` to `si` to turn it on.
@@ -49,7 +50,8 @@ When you pick a point, the page requests the stations within 6 km first. The 3D 
 - A cloud image older than 90 minutes is not used. A low, warm cloud does not show up, a thin high veil appears lower than it is, and a cloud does not always mean rain. We chose the thresholds ourselves and have not validated them against measurements.
 - The sun, the moon and its phase come from the time. The moon's disc is about 7 times larger than it looks and the relief is stretched 1.75 times. Stars, colours and cloud movement are illustrative.
 - Of the 871,669 buildings, 522,090 have a height worked out from the land registry's floors or from OpenStreetMap: floors times floor height, not a measurement. The rest are estimated. From far away only the largest by volume are drawn (45,000 at high quality); the others appear as you zoom in, as far as your device allows.
-- Colours, roof types, balconies and the exact place of each tree are illustrative. Street widths are approximate, by road type, and only named streets are there.
+- Where there is forest, scattered trees or grass comes from 2021 satellite land cover (ESA WorldCover, 10-metre squares) and from the parks and woods in OpenStreetMap. The position of each tree is approximate: the map is not an inventory. Species, size and flowers are illustrative, and a few trees beside the streets are added by the drawing where the satellite only sees buildings. None grows on a roof, a roadway, the metro track, a sports pitch or water that the map knows about.
+- Colours, roof types and balconies are illustrative. Street widths are approximate, by road type, and only named streets are there.
 - The water moves the way the river runs. It does not show level, flow or speed.
 - Metro vehicles follow the 2025 timetable, the latest published, and are drawn larger from afar. That file counts 3 seconds per stop, so we adjusted travel times; at the times we compared with the Metro's site the difference reached 3.5 minutes. Special timetables are missing. The Arví cable car is usually closed on Tuesdays for maintenance and the file does not mark it: on those days, unless they are public holidays, we show no cabins or departures for it. The models are our own, with no logos.
 - "See a simulated storm" shows made-up data, with a fixed label and no real data next to it.
@@ -180,6 +182,7 @@ GitHub turns off scheduled workflows in a public repository after 60 days withou
 - Buildings: constructions from the land registries of Medellín, Envigado, Itagüí, Sabaneta, La Estrella, Caldas, Girardota and Barbosa, published by the [metropolitan area portal](https://portalidem.metropol.gov.co/) under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Only shape and floors were used, simplified to boxes. Where there is no registry: OpenStreetMap and [Microsoft Building Footprints](https://github.com/microsoft/GlobalMLBuildingFootprints), ODbL.
 - Metro: 2025 GTFS timetable from [Metro de Medellín's open data portal](https://datosabiertos-metrodemedellin.opendata.arcgis.com/). Its record states no licence. This project is not run or endorsed by the Metro.
 - Tile, brick, asphalt and grass textures: [Poly Haven](https://polyhaven.com/), CC0.
+- Trees and green areas: © ESA WorldCover project 2021 / Contains modified Copernicus Sentinel data (2021) processed by ESA WorldCover consortium. [ESA WorldCover 10 m 2021 v200](https://doi.org/10.5281/zenodo.7254221) (Zanaga et al., 2022), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). It was cropped, reduced to four levels of green and combined with OpenStreetMap; the result, `docs/geo/verde.png` and `docs/geo/verde_valle.png`, is published under ODbL.
 - Relief: [Terrain Tiles](https://github.com/tilezen/joerd/blob/master/docs/attribution.md). Global ETOPO1 terrain data U.S. National Oceanic and Atmospheric Administration. United States 3DEP (formerly NED) and global GMTED2010 and SRTM terrain data courtesy of the U.S. Geological Survey.
 - Clouds: images from [NASA GIBS](https://www.earthdata.nasa.gov/engage/open-data-services-software/earthdata-developer-portal/gibs-api), from the NOAA GOES-19 satellite. Lightning: GLM sensor on NOAA GOES-19, from [NOAA's public archive](https://registry.opendata.aws/noaa-goes/).
 - [Geist](https://github.com/vercel/geist-font) typeface, OFL licence, and [Phosphor](https://phosphoricons.com/) icons, MIT licence.

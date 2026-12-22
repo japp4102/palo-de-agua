@@ -202,7 +202,7 @@ export function crearEscena(lienzo, opciones = {}) {
     }
     sucio = false;
     // Con la escena quieta solo se vuelve a pintar si algo cambia o faltan edificios por llegar.
-    if (!quieto || casas.pendientes || vias.pendientes || metro.pendientes) { if (quieto) sucio = true; animacion = requestAnimationFrame(cuadro); }
+    if (!quieto || casas.pendientes || vias.pendientes || metro.pendientes || dibujo.arboles.pendientes) { if (quieto) sucio = true; animacion = requestAnimationFrame(cuadro); }
   }
 
   /** Cuando la hoja sube o baja, la vista se corre con ella y no de un salto. */
@@ -234,7 +234,7 @@ export function crearEscena(lienzo, opciones = {}) {
       if (capas.rayos) tormenta.rayos.slice(-3).forEach((r, i) => rayos.set([r.x, r.z, 0, brillo(reloj - r.t) * 0.9], i * 4));
     }
     dibujo.cuadro({
-      w: lienzo.width, h: lienzo.height, t: quieto ? 40 : reloj, vista, cielo, luz: luzDe(cielo), nivel: nivel(), capas, velo, rayos, dist,
+      w: lienzo.width, h: lienzo.height, t: quieto ? 40 : reloj, quieto, vista, cielo, luz: luzDe(cielo), nivel: nivel(), capas, velo, rayos, dist,
       ...resumen, vias, metro: capas.metro ? metro.cuadro({ ms: horaCielo(), dist, foco: vista.foco, ojo: vista.ojo }) : null, casas: capas.edificios ? casas.elegir({ dist, conCentro: conDetalle, ojo: vista.ojo, foco: vista.foco, ve: visor(vista.M), nivel: nivel(), t: () => reloj, quieto }) : [],
     });
     const z = libre();
@@ -431,6 +431,7 @@ export function crearEscena(lienzo, opciones = {}) {
       casas = crearEdificios(g, base, fin.signal);
       vias = crearVias(g, base, fin.signal);
       metro = crearCapaMetro(g, base, fin.signal, terreno);
+      dibujo.sembrar(casas, base, fin.signal);
       dibujo.vapor();
       medir(); // primero el cielo, mientras llega el relieve
     } catch (e) { console.error('escena:', e.message); fallar('sombreadores'); return; }
@@ -450,6 +451,11 @@ export function crearEscena(lienzo, opciones = {}) {
     listo = true;
     despertar();
     op.alListo?.();
+    const afinar = (archivo, usar, siFalla = () => {}) => leerImagen(`${base}${archivo}`, fin.signal).then((x) => { if (vivo()) { usar(x); tocarCuadro(); } x.close(); }).catch(siFalla);
+    // El verde va en todas las calidades y se pide ya: sin él no nace ningún árbol, y detrás del relieve completo (1,1 MB) llegaba tarde.
+    const verde = (archivo, cual, veces = 4) => afinar(archivo, (x) => dibujo.verde(x, cual), () => { if (veces > 1 && vivo()) setTimeout(() => { if (vivo()) verde(archivo, cual, veces - 1); }, 8000); });
+    verde('verde.png', 'region');
+    verde('verde_valle.png', 'valle');
     // El detalle (relieve completo y edificios de lejos) no compite con las lecturas de lluvia por la misma señal.
     await op.antesDelDetalle?.();
     if (!vivo()) return;
@@ -462,9 +468,7 @@ export function crearEscena(lienzo, opciones = {}) {
     } catch { /* queda el ligero */ }
     // Lo que sigue solo afina la vista. En la calidad liviana, la de un celular sencillo, ni se pide.
     if (!vivo() || gobernador.nivel === 'liviana') return;
-    const afinar = (archivo, usar) => leerImagen(`${base}${archivo}`, fin.signal).then((x) => { if (vivo()) { usar(x); tocarCuadro(); } x.close(); }).catch(() => {});
     if (gobernador.nivel === 'alta') afinar('calles.png', (x) => dibujo.calles(x));
-    afinar('verde.png', (x) => dibujo.verde(x));
     afinar('texturas.jpg', (x) => dibujo.fotos(x));
   })();
 

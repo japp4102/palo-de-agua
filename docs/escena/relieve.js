@@ -1,13 +1,12 @@
 // Relieve y calles: carga, consulta de altura, malla por bloques y los cálculos que se guardan en texturas.
 import { EXAGERACION, RELIEVE, aX, aZ, limitar, aLat, aLon } from './geo.js';
+import { pedir } from './pedir.js';
 
 const BLOQUES = 8;
 
 /** Lee una imagen sin que el navegador le corrija el color: los canales son números, no colores. */
 export async function leerImagen(ruta, aviso) {
-  const r = await fetch(ruta, { signal: aviso });
-  if (!r.ok) throw new Error(`${ruta}: ${r.status}`);
-  return createImageBitmap(await r.blob(), { colorSpaceConversion: 'none', premultiplyAlpha: 'none' });
+  return createImageBitmap(await pedir(ruta, { signal: aviso }, (r) => r.blob()), { colorSpaceConversion: 'none', premultiplyAlpha: 'none' });
 }
 
 export function alturasDe(imagen) {
