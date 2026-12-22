@@ -1070,6 +1070,7 @@ const oscuro = () => (html.dataset.theme ? html.dataset.theme === 'dark' : match
 function pintarTema() {
   $('tema').firstElementChild.dataset.icono = oscuro() ? 'sun' : 'moon';
   $('tema-texto').textContent = oscuro() ? t().temaClaro : t().temaOscuro;
+  $('tema').setAttribute('aria-label', $('tema-texto').textContent);
 }
 
 function render() {
@@ -1157,6 +1158,7 @@ function mostrarLista() {
   $('lugar').setAttribute('aria-expanded', 'true');
   return undefined;
 }
+let preguntarSiEs = null; // vuelve a pintar "¿Es aquí?" cuando cambia el idioma
 /** Lleva a un lugar. Una dirección se muestra en el mapa y se puede corregir ahí mismo; ops = las opciones que había. */
 function tomar(o, ops = [o], aviso = '') {
   $('lugar').value = o.nombre;
@@ -1165,9 +1167,10 @@ function tomar(o, ops = [o], aviso = '') {
   const mun = o.calle ? D?.zonaDe(o.lat, o.lon).municipio : /^(barrio|sitio)$/.test(o.tipo) || LUGARES.filter((l) => l.nombre === o.nombre).length > 1 ? o.mun : null;
   if (!elegir({ lat: o.lat, lon: o.lon, nombre: o.nombre, mun, origen: o.tipo === 'estacion' || o.tipo === 'metro' ? o.tipo : exacta ? 'direccion' : 'zona', ...(exacta ? { margenKm: conMargen(o, ops) ? o.precisionM / 1000 : 0, nota: o.detalle } : {}) })) return;
   if (exacta) {
-    pintar($('buscar-estado'), h('div', { clase: 'confirmar' },
+    preguntarSiEs = () => pintar($('buscar-estado'), h('div', { clase: 'confirmar' },
       p('body-5', frases(aviso, t().esAqui, notaEn(E.idioma, o.detalle))),
       h('button', { type: 'button', id: 'no-es-aqui', clase: 'boton boton-secundario button-sm', onclick: () => noEsAqui(ops, aviso) }, t().noEsAqui)));
+    preguntarSiEs();
   }
   irALaRespuesta();
 }
@@ -1230,10 +1233,11 @@ async function buscar(ev) {
 function ubicar() {
   const x = t();
   const b = $('ubicacion');
-  const fin = (f) => { b.disabled = false; b.lastElementChild.textContent = x.ubicacion; f?.(); };
+  const nombrar = (v) => { b.lastElementChild.textContent = v; b.setAttribute('aria-label', v); };
+  const fin = (f) => { b.disabled = false; nombrar(x.ubicacion); f?.(); };
   if (!navigator.geolocation) return noSalio(x.errUbicacion);
   b.disabled = true;
-  b.lastElementChild.textContent = x.ubicando;
+  nombrar(x.ubicando);
   return navigator.geolocation.getCurrentPosition(
     (g) => fin(() => { if (elegir({ lat: g.coords.latitude, lon: g.coords.longitude, origen: 'gps', margenKm: (g.coords.accuracy ?? 0) / 1000 })) irALaRespuesta(); }),
     (e) => fin(() => noSalio(e.code === 1 ? x.errPermiso : x.errUbicacion)),
@@ -1292,7 +1296,7 @@ function escuchar() {
   $('ubicacion').addEventListener('click', ubicar);
   $('csv').addEventListener('click', bajarCSV);
   $('abrir-valle').addEventListener('click', () => { abrirValle(); render(); $('t-valle').focus({ preventScroll: true }); });
-  for (const b of document.querySelectorAll('[data-idioma]')) b.addEventListener('click', () => { E.idioma = b.dataset.idioma; ponerURL('idioma', E.idioma === 'en' ? 'en' : null); pintarFijos(); render(); });
+  for (const b of document.querySelectorAll('[data-idioma]')) b.addEventListener('click', () => { E.idioma = b.dataset.idioma; ponerURL('idioma', E.idioma === 'en' ? 'en' : null); pintarFijos(); if ($('no-es-aqui')) preguntarSiEs(); render(); });
   $('tema').addEventListener('click', () => { const v = oscuro() ? 'light' : 'dark'; html.dataset.theme = v; ponerURL('tema', v === 'dark' ? 'oscuro' : 'claro'); pintarTema(); });
   for (const b of $('mapa-vista').children) b.addEventListener('click', () => { E.vista = b.dataset.vista; M.mira = null; if (E.vista === 'valle') abrirValle(); render(); });
 

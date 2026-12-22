@@ -21,7 +21,6 @@ export function crearMarcas({ lienzo, camara, terreno, textos }) {
   const visto = new Map(); // id -> opacidad, para que las etiquetas entren y salgan sin saltos
   let previas = new Map();
   let toques = [];
-  let astrosEn = [];
 
   const medir = (texto, letra = LETRA) => {
     const k = letra + texto;
@@ -41,16 +40,6 @@ export function crearMarcas({ lienzo, camara, terreno, textos }) {
     }
     return false;
   }
-  function cieloTapado(d) {
-    const { ojo } = camara.vista;
-    for (let t = 0.5; t < 60; t += 0.6) {
-      const y = ojo[1] + d[1] * t;
-      if (y > 5.6) return false;
-      if (y < terreno.altura(aLat(ojo[2] + d[2] * t), aLon(ojo[0] + d[0] * t))) return true;
-    }
-    return d[1] < -0.01;
-  }
-
   function pastilla(x, y, ancho, alto, fondo) {
     c.fillStyle = fondo;
     c.beginPath();
@@ -83,22 +72,6 @@ export function crearMarcas({ lienzo, camara, terreno, textos }) {
     c.closePath();
     c.fill();
   }
-  function lunita(x, y, r, luna, giro) {
-    c.save();
-    c.translate(x, y);
-    c.rotate(giro);
-    c.fillStyle = '#3a4257';
-    c.beginPath();
-    c.arc(0, 0, r, 0, VUELTA);
-    c.fill();
-    c.fillStyle = '#f1f0e6';
-    c.beginPath();
-    c.arc(0, 0, r, -Math.PI / 2, Math.PI / 2);
-    c.ellipse(0, 0, r * Math.abs(2 * luna.iluminada - 1), r, 0, Math.PI / 2, -Math.PI / 2, luna.iluminada < 0.5);
-    c.fill();
-    c.restore();
-  }
-
   const pinEn = ({ lat, lon }, dist) => ({ g: enMapa(lat, lon), n: enMapa(lat, lon, 1.05 * Math.min(1, dist / 26)) });
   /** onda: de 0 a 1, cuánto se ha abierto el aro del suelo; sin ella no hay aro. */
   function dibujarPin({ g, n }, onda = null) {
@@ -126,16 +99,14 @@ export function crearMarcas({ lienzo, camara, terreno, textos }) {
 
   return {
     get toques() { return toques; },
-    get astros() { return astrosEn; },
     olvidar() { visto.clear(); previas = new Map(); },
     pintar(e) {
-      const { W, H, densidad, t, dt, quieto, libre, ocupadas, nivel, cielo, punto, tentativo = null, estaciones, rayos, tormenta, verDatos, capas, dist, ahoraMs, mira, calles = [], paradas = [] } = e;
+      const { W, H, densidad, t, dt, quieto, libre, ocupadas, nivel, punto, tentativo = null, estaciones, rayos, tormenta, verDatos, capas, dist, ahoraMs, mira, calles = [], paradas = [] } = e;
       c.setTransform(densidad, 0, 0, densidad, 0, 0);
       c.clearRect(0, 0, W, H);
       c.textBaseline = 'middle';
       c.lineJoin = 'round';
       toques = [];
-      astrosEn = [];
       const bloqueadas = [...ocupadas];
       const dentro = (x, y) => x > libre.x && y > libre.y && x < libre.x + libre.ancho && y < libre.y + libre.alto
         && !ocupadas.some((o) => x > o.x && x < o.x + o.ancho && y > o.y && y < o.y + o.alto);
@@ -145,7 +116,8 @@ export function crearMarcas({ lienzo, camara, terreno, textos }) {
         const texto = textos().simulada;
         const w = medir(texto, LETRA_FUERTE) + 16;
         const x = libre.x + libre.ancho / 2 - w / 2;
-        const y = libre.y + 8;
+        // Baja lo que haga falta para no quedar debajo del crédito ni de la brújula
+        const y = [...ocupadas].sort((a, b) => a.y - b.y).reduce((yy, o) => (x < o.x + o.ancho && x + w > o.x && yy < o.y + o.alto && yy + 24 > o.y && o.alto < libre.alto / 2 ? o.y + o.alto + 6 : yy), libre.y + 8);
         pastilla(x, y, w, 24, AMARILLO);
         c.font = LETRA_FUERTE;
         c.textAlign = 'center';
@@ -157,63 +129,11 @@ export function crearMarcas({ lienzo, camara, terreno, textos }) {
       // La mira del teclado reserva su sitio: las etiquetas se acomodan alrededor.
       if (mira) bloqueadas.push({ x: mira[0] - 20, y: mira[1] - 20, ancho: 40, alto: 40 });
 
-      // El pin también: la ficha del sol o de la luna no le cae encima.
+      // El pin también: ninguna etiqueta le cae encima.
       const pin = punto && pinEn(punto, dist);
       if (pin && pin.g[2] > 0.05) {
         const arriba = Math.min(pin.n[1], pin.g[1]) - 12;
         bloqueadas.push({ x: pin.n[0] - 14, y: arriba, ancho: 28, alto: Math.max(pin.n[1], pin.g[1]) + 8 - arriba });
-      }
-
-      // Sol y luna: si se ven, se pueden arrastrar; si quedaron fuera de cuadro o tras la montaña, una ficha en el borde lleva a ellos.
-      for (const cual of ['sol', 'luna']) {
-        const a = cielo[cual];
-        if (a.altura < -1.5) continue;
-        const [x, y, z] = camara.proyectarDir(a.dir);
-        const enCuadro = z > 0 && x > 0 && y > 0 && x < W && y < H;
-        if (enCuadro && !cieloTapado(a.dir)) { astrosEn.push({ cual, x, y }); continue; }
-        if (a.altura < 0) continue;
-        const v = camara.vista;
-        const px = (a.dir[0] * v.X[0] + a.dir[1] * v.X[1] + a.dir[2] * v.X[2]) / Math.hypot(...v.X);
-        const py = -(a.dir[0] * v.Y[0] + a.dir[1] * v.Y[1] + a.dir[2] * v.Y[2]) / Math.hypot(...v.Y);
-        const l = Math.hypot(px, py) || 1;
-        // La parte clara de la lunita apunta hacia donde está el sol, como en el cielo.
-        const s = cielo.sol.dir;
-        const haciaSol = Math.atan2(-((s[0] - a.dir[0]) * v.Y[0] + (s[1] - a.dir[1]) * v.Y[1] + (s[2] - a.dir[2]) * v.Y[2]), (s[0] - a.dir[0]) * v.X[0] + (s[1] - a.dir[1]) * v.X[1] + (s[2] - a.dir[2]) * v.X[2]);
-        const texto = cual === 'sol' ? textos().sol : textos().luna(Math.round(a.iluminada * 100));
-        const w = medir(texto) + 58;
-        const [mx, my] = [libre.ancho / 2 - w / 2 - 8, libre.alto / 2 - 26];
-        const k = Math.min(mx / Math.max(1e-3, Math.abs(px / l)), my / Math.max(1e-3, Math.abs(py / l)));
-        const caja = { x: libre.x + libre.ancho / 2 + (px / l) * k - w / 2, y: libre.y + libre.alto / 2 + (py / l) * k - 16, ancho: w, alto: 32 };
-        if (tormenta && caja.y < libre.y + 40) caja.y = libre.y + 40;
-        for (const o of bloqueadas) if (caja.x < o.x + o.ancho && o.x < caja.x + caja.ancho && caja.y < o.y + o.alto && o.y < caja.y + caja.alto) caja.y = o.y + o.alto + 8;
-        caja.ficha = true;
-        bloqueadas.push(caja);
-        toques.push({ tipo: 'astro', cual, x: caja.x + w / 2, y: caja.y + 16, caja });
-        c.fillStyle = FONDO;
-        c.beginPath();
-        c.roundRect(caja.x, caja.y, w, 32, 8);
-        c.fill();
-        if (cual === 'sol') {
-          c.fillStyle = AMARILLO;
-          c.beginPath();
-          c.arc(caja.x + 18, caja.y + 16, 7, 0, VUELTA);
-          c.fill();
-        } else lunita(caja.x + 18, caja.y + 16, 8, a, haciaSol);
-        c.font = LETRA;
-        c.textAlign = 'left';
-        c.fillStyle = '#fff';
-        c.fillText(texto, caja.x + 32, caja.y + 16.5);
-        // La flecha dice hacia dónde está: la ficha no marca el lugar del astro.
-        c.save();
-        c.translate(caja.x + w - 14, caja.y + 16);
-        c.rotate(Math.atan2(py, px));
-        // Con asta: un triángulo solo, de lados casi iguales, no deja saber cuál punta manda.
-        c.strokeStyle = '#fff';
-        c.lineWidth = 2;
-        c.lineCap = 'round';
-        c.lineJoin = 'round';
-        c.beginPath(); c.moveTo(-6, 0); c.lineTo(6, 0); c.moveTo(1.5, -4.5); c.lineTo(6, 0); c.lineTo(1.5, 4.5); c.stroke();
-        c.restore();
       }
 
       // Pin del punto elegido. El de un toque que aún puede ser doble va atenuado y sin onda.
@@ -382,12 +302,8 @@ export function crearMarcas({ lienzo, camara, terreno, textos }) {
         }
       }
     },
-    /** Qué hay bajo el dedo: ficha de astro, astro visible o estación. */
+    /** La estación que hay bajo el dedo, o null. El cielo no es un botón. */
     buscar(x, y) {
-      const ficha = toques.find((q) => q.caja && x > q.caja.x - 6 && x < q.caja.x + q.caja.ancho + 6 && y > q.caja.y - 6 && y < q.caja.y + q.caja.alto + 6);
-      if (ficha) return ficha;
-      const a = astrosEn.find((q) => Math.hypot(q.x - x, q.y - y) < RADIO_TOQUE + 8);
-      if (a) return { tipo: 'cielo', ...a };
       let mejor = null;
       let menor = RADIO_TOQUE;
       for (const q of toques) if (q.tipo === 'estacion') { const d = Math.hypot(q.x - x, q.y - y); if (d < menor) [menor, mejor] = [d, q]; }

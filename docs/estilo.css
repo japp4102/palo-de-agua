@@ -69,8 +69,21 @@ p { text-wrap: pretty; }
 [data-icono='warning'] { --i: url('iconos/warning.svg'); }
 /* Dibujados para esta página */
 [data-icono='capas'] { --i: url('iconos/capas.svg'); }
-[data-icono='explorar'] { --i: url('iconos/explorar.svg'); }
-[data-icono='flecha'] { --i: url('iconos/flecha.svg'); }
+[data-icono='plano'] { --i: url('iconos/plano.svg'); }
+[data-icono='cubo'] { --i: url('iconos/cubo.svg'); }
+[data-icono='cuadra'] { --i: url('iconos/cuadra.svg'); }
+[data-icono='valle'] { --i: url('iconos/valle.svg'); }
+[data-icono='nube'] { --i: url('iconos/nube.svg'); }
+[data-icono='rayo'] { --i: url('iconos/rayo.svg'); }
+[data-icono='estacion'] { --i: url('iconos/estacion.svg'); }
+[data-icono='edificios'] { --i: url('iconos/edificios.svg'); }
+[data-icono='metro'] { --i: url('iconos/metro.svg'); }
+[data-icono='nombres'] { --i: url('iconos/nombres.svg'); }
+[data-icono='info'] { --i: url('iconos/info.svg'); }
+[data-icono='ayuda'] { --i: url('iconos/ayuda.svg'); }
+[data-icono='pellizco'] { --i: url('iconos/pellizco.svg'); }
+[data-icono='un-dedo'] { --i: url('iconos/un-dedo.svg'); }
+[data-icono='mover'] { --i: url('iconos/mover.svg'); }
 [data-icono='mas'] { --i: url('iconos/mas.svg'); }
 [data-icono='menos'] { --i: url('iconos/menos.svg'); }
 [data-icono='x'] { --i: url('iconos/x.svg'); }
@@ -78,6 +91,9 @@ p { text-wrap: pretty; }
 /* Botones: 5 tipos por 5 estados. Las clases es-* solo las usa fundamentos.html */
 .boton { max-width: 100%; display: inline-flex; align-items: center; justify-content: center; gap: var(--spacing-75); min-height: var(--toque); padding: var(--spacing-75) var(--spacing-100); border: 1px solid transparent; border-radius: var(--radius-8); text-decoration: none; touch-action: manipulation; cursor: pointer; transition: background-color var(--t-color) var(--curva), border-color var(--t-color) var(--curva), color var(--t-color) var(--curva); }
 .boton-icono { min-width: var(--toque); }
+.redondo { width: var(--spacing-600); height: var(--spacing-600); padding: 0; border-color: var(--color-border-primary); border-radius: var(--radius-full); -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
+.redondo.boton-secundario:not(:hover):not(:active):not(:disabled) { background: var(--color-surface-primary); }
+.redondo .icono { width: 1.5rem; height: 1.5rem; }
 .boton-primario { background: var(--color-action-primary); color: var(--color-text-on-action); }
 .boton-primario:hover, .boton-primario.es-hover { background: var(--color-action-primary-hover); color: var(--color-text-on-action); }
 .boton-primario:active, .boton-primario.es-presionado { background: var(--color-action-primary-click); }
@@ -115,10 +131,10 @@ html { scroll-padding-top: calc(var(--cabeza, 4rem) + var(--spacing-100)); }
 /* Portada: el mapa llena la pantalla y la respuesta va encima, en superficies sólidas */
 main { overflow-x: clip; }
 .portada { position: relative; }
-html:not([data-simulada]) .solo-simulada, html:not([data-explorar]) .solo-explorar { display: none; }
-html[data-simulada] :is(.solo-real, #buscar, #panel-respuesta, #tiempo, #cielo, main > :not(.portada)) { display: none; }
+html:not([data-simulada]) .solo-simulada { display: none; }
+html[data-simulada] :is(#buscar, #panel-respuesta, #tiempo, #otra-hora, #ubicacion, #m-punto, main > :not(.portada)) { display: none; }
 html[data-mapa='3d'] .mapa-caja { display: none; }
-html[data-mapa='2d'] :is(.escena, .ventana, .botones-mapa, .tiempo, .cielo, .credito-mapa, .solo-simulada, .solo-explorar) { display: none; }
+html[data-mapa='2d'] :is(.escena, .ventana, .mandos, .brujula, .otra-hora, .tiempo, .controles, .guia, .credito-mapa, .solo-simulada) { display: none; }
 html[data-mapa='3d'] .portada { display: grid; grid-template-rows: auto minmax(30svh, 1fr); gap: var(--spacing-100); min-height: calc(100svh - var(--cabeza, 6rem)); padding: var(--spacing-100); }
 html[data-mapa='2d'] .portada { display: grid; gap: var(--spacing-300); max-width: 1248px; margin-inline: auto; padding: var(--spacing-200); }
 html[data-mapa='3d'] .cabeza .ancho { max-width: none; padding-inline: var(--spacing-200); }
@@ -134,24 +150,55 @@ html[data-simulada] #simulacion { grid-row: 1; align-self: start; }
 .ventana { pointer-events: none; }
 .panel { display: grid; gap: var(--spacing-100); align-content: start; padding: var(--spacing-200); border: 1px solid var(--color-border-primary); border-radius: var(--radius-16); background: var(--color-surface-primary); color: var(--color-text-primary); }
 .panel[hidden] { display: none; }
-html[data-mapa='3d'] .portada > .buscar { order: 1; padding: var(--spacing-75); border: 1px solid var(--color-border-primary); border-radius: var(--radius-16); background: var(--color-surface-primary); }
-.ventana, .credito-mapa { grid-row: 2; grid-column: 1; }
-.credito-mapa { align-self: start; justify-self: end; display: flex; flex-wrap: wrap; align-items: flex-start; gap: var(--spacing-25) var(--spacing-50); }
+/* En el mapa 3D el buscador es una sola barra; los avisos salen debajo en su propia caja */
+html[data-mapa='3d'] .campo input { min-height: var(--spacing-600); padding-left: var(--spacing-600); border-color: var(--color-border-primary); border-radius: var(--radius-24); }
+html[data-mapa='3d'] :is(.boton-lupa, .boton-limpiar) { width: var(--spacing-600); height: var(--spacing-600); border-radius: var(--radius-full); }
+html[data-mapa='3d'] .buscar-estado:not(:empty) { padding: var(--spacing-100); border: 1px solid var(--color-border-primary); border-radius: var(--radius-16); background: var(--color-surface-primary); }
+html[data-mapa='3d'] #buscar-ayuda { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.credito-mapa { align-self: start; justify-self: start; display: flex; flex-wrap: wrap; align-items: flex-start; gap: var(--spacing-25) var(--spacing-50); }
 /* El enlace mide 44 para el dedo, pero en la fila solo ocupa lo que se lee */
 .credito-mapa a { display: inline-flex; align-items: flex-start; min-height: var(--toque); margin-bottom: calc(1rem + 2 * var(--spacing-25) - var(--toque)); color: var(--color-text-primary); text-decoration: none; }
 .credito-mapa span { padding: var(--spacing-25) var(--spacing-75); border-radius: var(--radius-4); background: var(--color-surface-primary); }
 .credito-mapa a:hover span { text-decoration: underline; }
-.botones-mapa { order: 5; display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: var(--spacing-75); }
-.controles { width: 100%; }
-.controles-cabeza { display: none; }
-html[data-mapa='3d'] :is(#panel-respuesta, #simulacion) { order: 4; }
-.tiempo { order: 3; }
-.cielo { order: 6; }
+.mandos { display: flex; gap: var(--spacing-75); }
+.brujula { align-self: start; justify-self: end; }
+.aguja { width: 1.5rem; height: 1.5rem; }
+.aguja-norte { fill: var(--color-icon-error); }
+.aguja-sur { fill: var(--color-icon-subtle); }
+.otra-hora { max-width: 100%; }
+.otra-hora > span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.portada > .controles, .portada > .guia { z-index: 5; }
+.controles { overflow-y: auto; overscroll-behavior: contain; padding-top: 0; }
+.controles-cabeza { display: flex; align-items: center; gap: var(--spacing-50); position: sticky; top: 0; z-index: 1; padding-top: var(--spacing-75); background: var(--color-surface-primary); }
+.controles-cabeza h2 { margin-right: auto; }
+.controles-cuerpo { display: grid; gap: var(--spacing-100); }
+.controles-cuerpo > :empty { display: none; }
+.controles-ajustes:empty { display: none; }
+/* Aquí sí va la palabra, debajo de su símbolo */
+.fichas { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--spacing-50); }
+.ficha { display: grid; justify-items: center; align-content: start; gap: var(--spacing-50); min-height: var(--spacing-700); padding: var(--spacing-75) var(--spacing-25); border: 1px solid transparent; border-radius: var(--radius-12); background: transparent; color: var(--color-text-secondary); text-align: center; touch-action: manipulation; cursor: pointer; transition: background-color var(--t-color) var(--curva), color var(--t-color) var(--curva); }
+.ficha:hover { background: var(--color-surface-primary-hover); color: var(--color-text-primary); }
+.ficha:active { background: var(--color-surface-primary-selected); }
+.ficha[aria-pressed='true'] { border-color: var(--color-border-tertiary); background: var(--color-surface-primary-selected); color: var(--color-text-primary); }
+.ficha:disabled { cursor: not-allowed; color: var(--color-text-primary-disabled); }
+.ficha .icono { width: 1.5rem; height: 1.5rem; }
+.guia-lista { display: grid; gap: var(--spacing-50) var(--spacing-200); }
+@media (min-height: 700px) { .guia-lista { row-gap: var(--spacing-75); } }
+.guia-fila { display: flex; align-items: center; gap: var(--spacing-100); }
+.guia-fila .icono { width: 1.5rem; height: 1.5rem; }
+/* El nombre de un símbolo, al pasar el ratón o al dejar el dedo puesto */
+.nombre { position: fixed; left: 0; top: 0; z-index: 30; max-width: 240px; padding: var(--spacing-50) var(--spacing-100); border-radius: var(--radius-8); background: var(--color-surface-inverted); color: var(--color-text-inverted); pointer-events: none; }
+.tiempo { gap: 0; padding: var(--spacing-25) var(--spacing-50) var(--spacing-25) var(--spacing-200); }
 .tiempo-fila { display: flex; align-items: center; gap: var(--spacing-100); }
+.tiempo-texto > .caption-5 { display: block; }
+.tiempo-texto { flex: 1; min-width: 0; padding-top: var(--spacing-50); }
+.tiempo .hora-rango { margin-block: calc(-1 * var(--spacing-100)) 0; }
+.tiempo .hora-rango, .tiempo .cielo-texto { width: auto; margin-right: var(--spacing-100); }
+.tiempo .cielo-texto { padding-bottom: var(--spacing-75); }
 .hora-rango { flex: 1; min-width: 0; width: 100%; height: var(--toque); margin: 0; accent-color: var(--color-action-primary); cursor: pointer; }
 .hora-rango:disabled { cursor: not-allowed; }
-.tiempo-extremos { display: flex; justify-content: space-between; gap: var(--spacing-100); }
 .cielo-texto { display: grid; gap: var(--spacing-25); }
+.hoja { display: none; }
 
 .respuesta { display: grid; gap: var(--spacing-600) var(--spacing-700); padding-top: var(--spacing-600); scroll-margin-top: 0; }
 .respuesta > * { min-width: 0; }
@@ -161,17 +208,17 @@ html[data-mapa='3d'] :is(#panel-respuesta, #simulacion) { order: 4; }
 .buscar { display: grid; gap: var(--spacing-75); max-width: 680px; }
 .buscar-fila { display: flex; gap: var(--spacing-75); }
 .campo { position: relative; flex: 1; min-width: 0; }
-#buscar-boton .icono { display: none; }
-.campo > .icono { position: absolute; left: var(--spacing-100); top: var(--spacing-100); color: var(--color-icon-secondary); pointer-events: none; }
-.campo input { width: 100%; min-height: var(--toque); padding: var(--spacing-75) var(--spacing-600) var(--spacing-75) max(var(--spacing-500), calc(var(--spacing-200) + 1.5rem)); border: 1px solid var(--color-border-tertiary); border-radius: var(--radius-8); background: var(--color-surface-primary); color: var(--color-text-primary); transition: border-color var(--t-color) var(--curva); }
+.campo input { width: 100%; min-height: var(--toque); padding: var(--spacing-75) var(--spacing-600) var(--spacing-75) var(--toque); border: 1px solid var(--color-border-tertiary); border-radius: var(--radius-8); background: var(--color-surface-primary); color: var(--color-text-primary); transition: border-color var(--t-color) var(--curva); }
 .campo input:placeholder-shown { text-overflow: ellipsis; }
 .campo input::placeholder { color: var(--color-text-tertiary); opacity: 1; }
 .campo input:hover, .campo input.es-hover { border-color: var(--color-text-primary); }
 .campo input:focus-visible, .campo input.es-foco { outline: 2px solid var(--color-border-focus); outline-offset: 0; border-color: var(--color-border-focus); }
 .campo input[aria-invalid='true'] { border-color: var(--color-border-error); }
 .campo input:disabled { background: var(--color-surface-secondary); border-color: var(--color-border-primary-disabled); color: var(--color-text-primary-disabled); cursor: not-allowed; }
-.boton-limpiar { position: absolute; right: 0; top: 0; display: grid; place-items: center; width: var(--toque); height: var(--toque); padding: 0; border: 0; border-radius: var(--radius-8); background: transparent; color: var(--color-icon-secondary); cursor: pointer; }
-.boton-limpiar:hover { color: var(--color-icon-default); }
+.boton-limpiar { right: 0; }
+.boton-lupa { left: 0; }
+.boton-limpiar, .boton-lupa { position: absolute; top: 0; z-index: 1; display: grid; place-items: center; width: var(--toque); height: var(--toque); padding: 0; border: 0; border-radius: var(--radius-8); background: transparent; color: var(--color-icon-secondary); cursor: pointer; }
+.boton-limpiar:hover, .boton-lupa:hover { color: var(--color-icon-default); }
 .sugerencias { position: absolute; z-index: 5; left: 0; right: 0; top: calc(100% + var(--spacing-50)); padding: var(--spacing-50); border: 1px solid var(--color-border-tertiary); border-radius: var(--radius-12); background: var(--color-surface-primary); }
 .sugerencias li { display: grid; align-content: center; min-height: var(--toque); padding: var(--spacing-75) var(--spacing-100); border-radius: var(--radius-8); cursor: pointer; }
 .sugerencias li:hover, .sugerencias li[aria-selected='true'] { background: var(--color-surface-secondary); }
@@ -333,43 +380,20 @@ html[data-mapa='3d'] :is(#panel-respuesta, #simulacion) { order: 4; }
   .pie-rejilla { grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); }
   .mapa { height: 520px; /* medida del mapa */ }
 }
-/* Celular y tableta: mapa, barra de hora y respuesta, en ese orden y con lo justo para que quepan sin bajar */
-@media (max-width: 1079px) {
-  html[data-mapa='3d'] #buscar-ayuda { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-  .tiempo { gap: 0; padding: 0 var(--spacing-200) var(--spacing-75); }
-  .tiempo:has(#volver-ahora:not([hidden])) { padding-top: var(--spacing-75); }
-  .tiempo-extremos { display: none; }
-  html[data-mapa='3d'] .buscar { max-width: none; }
-  /* La lista empieza debajo del crédito del mapa, que se queda en su franja */
-  html[data-mapa='3d'] .sugerencias { top: calc(100% + var(--spacing-75) + 1px + var(--spacing-100) + var(--credito, 1.25rem) + var(--spacing-50)); }
-  .cielo { padding-block: var(--spacing-100); }
-  /* Los controles se abren desde la ventana del mapa y salen abajo, para ver qué cambia mientras se usan */
-  html[data-mapa='3d'] .botones-mapa { display: contents; }
-  html[data-mapa='3d'] #ver-simulada { order: 5; justify-self: center; position: relative; z-index: 1; }
-  html[data-mapa='3d'] #abrir-controles { grid-row: 2; grid-column: 1; align-self: end; justify-self: start; position: relative; z-index: 2; }
-  html[data-mapa='3d'] #explorar { grid-row: 2; grid-column: 1; align-self: end; justify-self: end; position: relative; z-index: 2; }
-  html[data-mapa='3d'] .controles { position: fixed; left: 0; right: 0; bottom: 0; z-index: 20; max-height: 42svh; padding-top: 0; padding-inline: max(var(--spacing-200), env(safe-area-inset-left)) max(var(--spacing-200), env(safe-area-inset-right)); overflow-y: auto; padding-bottom: max(var(--spacing-200), env(safe-area-inset-bottom)); scroll-padding-top: calc(var(--toque) + var(--spacing-200)); border-radius: var(--radius-16) var(--radius-16) 0 0; }
-  /* Se queda arriba del panel al desplazarlo, porque el panel puede tapar el botón que lo abrió */
-  .controles-cabeza { display: flex; align-items: center; justify-content: space-between; gap: var(--spacing-100); position: sticky; top: 0; z-index: 1; padding-block: var(--spacing-75); background: var(--color-surface-primary); }
-}
-@media (max-width: 1079px) and (max-height: 760px) {
-  html[data-mapa='3d'] .portada { grid-template-rows: auto minmax(26svh, auto); }
-  html[data-simulada] .portada { grid-template-rows: auto minmax(30svh, 1fr) auto; }
-}
 @media (min-width: 1080px) {
   .respuesta { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
   #valle, #valle-cerrado { grid-column: 1 / -1; }
-  .cielo { display: none; }
-  .tiempo-texto { order: -1; }
-  /* La respuesta va a la izquierda; el mapa, con sus botones y la hora, en lo que queda libre */
-  html[data-mapa='3d'] .portada { grid-template-columns: minmax(0, 440px) minmax(0, 1fr); grid-template-rows: auto 1fr auto auto; padding: var(--spacing-200); gap: var(--spacing-100) var(--spacing-200); }
+  /* La respuesta va a la izquierda; los símbolos, en columna a la derecha; la hora, en una línea abajo */
+  html[data-mapa='3d'] .portada { grid-template-columns: minmax(0, 440px) minmax(0, 1fr); grid-template-rows: auto 1fr auto; padding: var(--spacing-200); gap: var(--spacing-100) var(--spacing-200); }
   html[data-mapa='3d'] .portada > .buscar { grid-area: 1 / 1; }
-  #panel-respuesta, #simulacion { grid-area: 2 / 1 / 5 / 2; align-self: start; }
-  html[data-simulada] #simulacion { grid-row: 1 / 5; }
-  .ventana, .credito-mapa { grid-area: 1 / 2 / 3 / 3; }
-  .botones-mapa { grid-area: 3 / 2; }
-  .controles { position: absolute; right: 0; bottom: calc(100% + var(--spacing-100)); max-width: 440px; max-height: 60svh; overflow-y: auto; }
-  .tiempo { grid-area: 4 / 2; justify-self: center; width: 100%; max-width: 680px; }
+  #panel-respuesta, #simulacion { grid-area: 2 / 1 / 4 / 2; align-self: start; }
+  html[data-simulada] #simulacion { grid-row: 1 / 4; }
+  .ventana, .credito-mapa, .brujula { grid-area: 1 / 2 / 3 / 3; }
+  .mandos { grid-area: 1 / 2 / 4 / 3; align-self: end; justify-self: end; flex-direction: column; }
+  html[data-mapa='3d'] .tiempo { grid-area: 3 / 2; justify-self: center; align-self: end; width: calc(100% - 2 * var(--spacing-800)); max-width: 560px; }
+  .otra-hora { display: none; }
+  /* Terminan donde empieza la barra de horas, para no taparla */
+  .controles, .guia { grid-area: 1 / 2 / 3 / 3; align-self: end; justify-self: end; width: 100%; max-width: 380px; max-height: 100%; overflow-y: auto; margin-right: calc(var(--spacing-600) + var(--spacing-100)); }
   html[data-mapa='2d'] .portada { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); padding: var(--spacing-300); }
   html[data-mapa='2d'] .portada > .buscar { grid-area: 1 / 1; }
   html[data-mapa='2d'] #panel-respuesta { grid-area: 2 / 1; }
@@ -386,55 +410,71 @@ html[data-mapa='3d'] :is(#panel-respuesta, #simulacion) { order: 4; }
   .heading-3 { font-size: 1.875rem; line-height: 2.25rem; }
   .respuesta { padding-top: var(--spacing-500); row-gap: var(--spacing-600); }
   .bloque { padding-top: var(--spacing-800); }
-  .barra-fila { grid-template-columns: 7.5rem minmax(0, 1fr) 4rem; }
+  .barra-fila { grid-template-columns: 7.5rem minmax(0, 1fr) 4.5rem; }
 }
-/* En el celular Buscar queda como ícono, para que quepa la dirección */
-@media (max-width: 479px) {
-  #buscar-boton { min-width: var(--toque); }
-  #buscar-boton .icono { display: inline-block; }
-  #buscar-boton > :not(.icono) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-  .campo > .icono { display: none; }
-  .campo input { padding-left: var(--spacing-100); }
-}
-/* Con ratón y pantalla ancha el mapa ya se maneja entero desde la página */
-@media (min-width: 1080px) and (not (pointer: coarse)) {
-  #explorar { display: none; }
-}
-/* Explorar: el mapa a pantalla completa. Quedan el aviso del 123, el buscador, el crédito y la respuesta plegada */
-html[data-explorar] { overflow: hidden; overscroll-behavior: none; }
-html[data-explorar] :is(main > :not(.portada), .pie, .saltar, .barra > :not(.aviso), .cielo, #explorar, #ver-simulada, #abrir-controles, #buscar-ayuda) { display: none; }
-html[data-explorar] .cabeza { position: fixed; top: 0; left: 0; right: 0; padding-top: env(safe-area-inset-top); padding-inline: env(safe-area-inset-left) env(safe-area-inset-right); }
-html[data-mapa='3d'][data-explorar] .portada { position: fixed; z-index: 3; top: var(--cabeza); left: 0; right: 0; height: calc(100vh - var(--cabeza)); height: calc(100dvh - var(--cabeza)); min-height: 0; grid-template: auto minmax(0, 1fr) auto auto / minmax(0, 1fr); gap: var(--spacing-75); padding: var(--spacing-75) max(var(--spacing-75), env(safe-area-inset-right)) max(var(--spacing-75), env(safe-area-inset-bottom)) max(var(--spacing-75), env(safe-area-inset-left)); -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
-html[data-mapa='3d'][data-explorar] .portada > .buscar { grid-area: 1 / 1; width: 100%; max-width: 680px; padding: var(--spacing-50); }
-html[data-explorar] :is(.ventana, .credito-mapa, .mandos, .viajes) { grid-area: 2 / 1; }
-html[data-explorar] .credito-mapa { justify-self: start; }
-html[data-mapa='3d'][data-explorar] .sugerencias { top: calc(100% + var(--spacing-50) + 1px + var(--spacing-75) + var(--credito, 1.25rem) + var(--spacing-50)); max-height: calc(100dvh - var(--cabeza) - var(--toque) - var(--credito, 1.25rem) - var(--spacing-500)); overflow-y: auto; overscroll-behavior: contain; }
-html[data-explorar] .botones-mapa { display: contents; }
-html[data-mapa='3d'][data-explorar] .tiempo { grid-area: 3 / 1; justify-self: start; max-width: 680px; }
-html[data-explorar]:not([data-otra-hora]) .tiempo { display: none; }
-html[data-mapa='3d'][data-explorar] #panel-respuesta { grid-area: 4 / 1; align-self: end; width: 100%; max-width: 680px; max-height: 42svh; padding: var(--spacing-75) var(--spacing-100); overflow-y: auto; overscroll-behavior: contain; }
-html[data-explorar] #panel-respuesta[data-plegada] #hero-datos { display: none; }
-html[data-explorar] #titular { min-height: var(--toque); display: flex; align-items: center; padding-right: calc(var(--toque) + var(--spacing-75)); font-size: 1rem; line-height: 1.5rem; font-weight: 500; }
-html[data-explorar] #plegar { position: absolute; top: var(--spacing-75); right: var(--spacing-75); }
-#plegar .icono { transition: transform var(--t-color) var(--curva); }
-#plegar[aria-expanded='true'] .icono { transform: rotate(180deg); }
-.mandos { align-self: end; justify-self: end; display: grid; gap: var(--spacing-50); }
-.viajes { align-self: end; justify-self: start; display: flex; flex-wrap: wrap; gap: var(--spacing-50); max-width: calc(100% - var(--toque) - var(--spacing-100)); }
-.aguja { width: 1.5rem; height: 1.5rem; }
-.aguja-norte { fill: var(--color-icon-error); }
-.aguja-sur { fill: var(--color-icon-subtle); }
-html[data-mapa='3d'][data-explorar] .controles { position: fixed; left: 0; right: 0; bottom: 0; z-index: 20; width: auto; max-width: 680px; max-height: 60svh; padding-top: 0; padding-inline: max(var(--spacing-200), env(safe-area-inset-left)) max(var(--spacing-200), env(safe-area-inset-right)); padding-bottom: max(var(--spacing-200), env(safe-area-inset-bottom)); overflow-y: auto; overscroll-behavior: contain; border-radius: var(--radius-16) var(--radius-16) 0 0; }
-html[data-explorar] .controles-cabeza { display: flex; align-items: center; justify-content: space-between; gap: var(--spacing-100); position: sticky; top: 0; z-index: 1; padding-block: var(--spacing-75); background: var(--color-surface-primary); }
-/* Con poco alto, los mandos en dos columnas: así no tapan el buscador */
-@media (max-height: 480px) {
-  html[data-explorar] .mandos { grid-template-columns: auto auto; }
-}
+/* La aplicación del celular: el mapa ocupa la pantalla y la respuesta va en una hoja. Quedan a la vista el 123 y los créditos */
+html[data-app], html[data-app] body { overflow: hidden; overscroll-behavior: none; }
+html[data-app] :is(.saltar, .cabeza .barra > :not(.aviso), .solo-raton, #volver-ahora, main > .ancho, body > .pie) { display: none; }
+html[data-app] .cabeza .barra { padding: var(--spacing-100); }
+html[data-app] .cabeza { position: fixed; top: 0; left: 0; right: 0; padding-top: env(safe-area-inset-top); padding-inline: env(safe-area-inset-left) env(safe-area-inset-right); }
+html[data-app] .portada { position: fixed; z-index: 3; top: var(--cabeza, 3.25rem); left: 0; right: 0; height: calc(100vh - var(--cabeza, 3.25rem)); height: calc(100dvh - var(--cabeza, 3.25rem)); min-height: 0; grid-template: auto minmax(0, 1fr) auto / minmax(0, 1fr) auto; gap: var(--spacing-75); padding: var(--spacing-75) max(var(--spacing-100), env(safe-area-inset-right)) calc(var(--hoja, 6rem) + var(--spacing-100)) max(var(--spacing-100), env(safe-area-inset-left)); -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent; }
+/* Con el panel abierto, el mapa y el panel quedan por encima de la hoja */
+html[data-app] .portada:has(.controles:not([hidden])) { z-index: 11; }
+html[data-app] .portada > .buscar { grid-area: 1 / 1 / 2 / 3; width: 100%; }
+html[data-app] :is(.ventana, .credito-mapa, .brujula) { grid-area: 2 / 1 / 3 / 3; }
+/* Con el dedo, el crédito se lee pero no es un botón: tocar el cielo a su lado abría otra página. El enlace está en los créditos de la hoja */
+@media (pointer: coarse) { html[data-app] .credito-mapa { pointer-events: none; } }
+html[data-app] .mandos { grid-area: 3 / 2; }
+html[data-app] .brujula { margin-top: calc(var(--credito, 1.25rem) + var(--spacing-75)); }
+html[data-app] .otra-hora { grid-area: 3 / 1; align-self: center; justify-self: start; }
+/* La lista empieza debajo del crédito del mapa, que se queda en su franja */
+html[data-mapa='3d'][data-app] .sugerencias { top: calc(100% + var(--spacing-75) + var(--credito, 1.25rem) + var(--spacing-50)); max-height: max(7.5rem, calc(var(--a-la-vista, 100dvh) - var(--cabeza) - var(--spacing-600) - var(--credito, 1.25rem) - var(--spacing-400))); overflow-y: auto; overscroll-behavior: contain; }
+/* La pregunta "¿Es aquí?" ocupa una fila, para dejarle el alto al mapa */
+html[data-app] .buscar-estado:has(.confirmar) { padding: var(--spacing-50) var(--spacing-50) var(--spacing-50) var(--spacing-200); }
+html[data-app] .controles { position: fixed; left: 0; right: 0; bottom: 0; z-index: 20; width: 100%; max-width: 680px; max-height: 62svh; margin-inline: auto; padding-inline: max(var(--spacing-200), env(safe-area-inset-left)) max(var(--spacing-200), env(safe-area-inset-right)); padding-bottom: max(var(--spacing-200), env(safe-area-inset-bottom)); border-radius: var(--radius-24) var(--radius-24) 0 0; }
+html[data-app] .controles-ajustes .barra-controles { justify-content: space-between; }
+/* En el panel el tema lleva su palabra, como las demás fichas */
+html[data-app] #tema-texto { position: static; width: auto; height: auto; overflow: visible; clip-path: none; }
+html[data-app] .guia { grid-area: 2 / 1 / 4 / 3; align-self: end; justify-self: center; width: 100%; max-width: 400px; max-height: calc(100% - var(--credito, 1.25rem) - var(--spacing-600) - var(--spacing-200)); margin-bottom: calc(var(--spacing-600) + var(--spacing-100)); overflow-y: auto; }
+/* Con la guía abierta esta pregunta espera; las opciones y los errores del buscador nunca se esconden */
+html[data-app] .portada:has(.guia:not([hidden])) .buscar-estado:has(.confirmar) { display: none; }
+/* Pantalla baja: el botón de la guía va al lado del título, para que nunca quede cortado */
 @media (max-height: 700px) {
-  html[data-explorar]:has(#panel-respuesta:not([data-plegada])) .mandos { grid-template-columns: auto auto; }
+  html[data-app] .guia { grid-template-columns: 1fr auto; align-items: center; }
+  html[data-app] .guia-lista { grid-area: 2 / 1 / 3 / 3; }
+  html[data-app] #cerrar-guia { grid-area: 1 / 2; }
 }
-@media (max-width: 479px) {
-  /* La tecla Buscar del teclado hace lo mismo: así la dirección cabe junto a Salir */
-  html[data-explorar] #buscar-boton { display: none; }
+/* Celular acostado: además, en tres columnas */
+@media (max-height: 500px) {
+  html[data-app] .guia { max-width: 680px; max-height: calc(100% - var(--credito, 1.25rem) - var(--spacing-75)); margin-bottom: 0; padding-block: var(--spacing-100); }
+  html[data-app] .guia-lista { grid-template-columns: repeat(3, auto); }
+  /* La brújula va en la fila de los símbolos: arriba no hay alto para las dos cosas */
+  html[data-app] .brujula { grid-area: 3 / 1; align-self: center; margin-top: 0; }
+}
+html[data-app][data-simulada] .portada { padding-bottom: max(var(--spacing-100), env(safe-area-inset-bottom)); grid-template-rows: auto minmax(0, 1fr) auto auto; }
+html[data-app][data-simulada] #simulacion { grid-area: 4 / 1 / 5 / 3; align-self: end; }
+/* Antes de que la aplicación arme la hoja, el titular ya está en su sitio */
+html[data-app] .portada > :is(#panel-respuesta, #tiempo) { display: none; }
+html[data-app] .hoja { position: fixed; z-index: 10; left: 0; right: 0; top: var(--cabeza, 3.25rem); display: block; width: 100%; max-width: 680px; height: calc(100vh - var(--cabeza, 3.25rem)); height: calc(100dvh - var(--cabeza, 3.25rem)); margin-inline: auto; border: 1px solid var(--color-border-primary); border-radius: var(--radius-24) var(--radius-24) 0 0; background: var(--color-surface-primary); transform: translateY(calc(100% - 6rem)); will-change: transform; -webkit-tap-highlight-color: transparent; }
+/* El área de la manija mide 44 y sobresale un poco: el dedo la encuentra sin tapar lo que se lee */
+.manija { position: absolute; z-index: 1; left: 0; right: 0; top: calc(-1 * var(--spacing-100)); display: grid; place-items: center; width: 100%; height: var(--toque); padding: 0; border: 0; background: transparent; touch-action: none; cursor: grab; }
+.manija:focus-visible { outline-offset: -4px; border-radius: var(--radius-16); }
+.manija-barra { width: var(--spacing-500); height: var(--spacing-50); border-radius: var(--radius-full); background: var(--color-border-tertiary); }
+.hoja-cuerpo { height: calc(100% - var(--spacing-300)); margin-top: var(--spacing-300); padding-bottom: env(safe-area-inset-bottom); overflow: hidden; touch-action: none; }
+.hoja[data-parada='completa'] .hoja-cuerpo { overflow-y: auto; overscroll-behavior: contain; touch-action: pan-y; -webkit-overflow-scrolling: touch; }
+.hoja-cuerpo > #panel-respuesta { padding: 0 var(--spacing-200) var(--spacing-200); border: 0; border-radius: 0; background: transparent; }
+.hoja-cuerpo #titular { font-size: 1rem; line-height: 1.5rem; font-weight: 500; }
+.hoja-cuerpo .tiempo { padding: 0 0 0 var(--spacing-100); border-radius: var(--radius-12); background: var(--color-surface-secondary); border-color: transparent; }
+.hoja-cuerpo .respuesta { grid-template-columns: minmax(0, 1fr); padding-top: var(--spacing-400); }
+.hoja-cuerpo .bloque { padding-top: var(--spacing-600); }
+.hoja-cuerpo :is(#valle, #valle-cerrado) { padding-top: 0; }
+.hoja-cuerpo .ancho { padding-inline: var(--spacing-200); }
+.hoja-cuerpo .pie { margin-top: var(--spacing-600); }
+
+/* En una pantalla táctil el color de "encima" se queda pegado después del toque */
+@media (hover: none) {
+  .redondo.boton-secundario:hover:not(:active):not(:disabled) { background: var(--color-surface-primary); }
+  .ficha:hover:not(:active):not([aria-pressed='true']) { background: transparent; }
 }
 /* Letra muy grande o pantalla mínima: en em, para que responda al tamaño de letra del navegador */
 @media (max-width: 19em) {
@@ -456,5 +496,6 @@ html[data-explorar] .controles-cabeza { display: flex; align-items: center; just
   .icono, .hora-barra, .barra-dato, .medidor-barra { forced-color-adjust: none; background: CanvasText; }
 }
 @media print {
-  .buscar, .barra-controles, .escena, .botones-mapa, .tiempo, .mapa-caja, .acciones { display: none; }
+  .buscar, .barra-controles, .escena, .mandos, .otra-hora, .brujula, .controles, .guia, .manija, .tiempo, .mapa-caja, .acciones { display: none; }
+  html[data-app], html[data-app] :is(body, .hoja, .hoja-cuerpo) { position: static; height: auto; overflow: visible; transform: none !important; }
 }

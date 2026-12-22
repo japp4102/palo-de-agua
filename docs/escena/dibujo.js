@@ -282,7 +282,9 @@ export function crearDibujo(g, terreno) {
 
       const conNubes = e.capas.nubes && e.hayNubes && e.velo > 0.01;
       if (conNubes) {
-        const [nw, nh] = [Math.max(2, Math.round(e.w * n.nubes)), Math.max(2, Math.round(e.h * n.nubes))];
+        // Las nubes son suaves: no crecen con la nitidez del lienzo, y así su textura no cambia al parar la cámara.
+        const k = Math.min(1, (n.nube * vista.W) / e.w) * n.nubes;
+        const [nw, nh] = [Math.max(2, Math.round(e.w * k)), Math.max(2, Math.round(e.h * k))];
         if (!nube || nube.w !== nw || nube.h !== nh) {
           if (nube) { g.soltar('Framebuffer', nube.d); g.soltar('Texture', nube.t); }
           const t = g.textura(U.nube, () => gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, nw, nh, 0, gl.RGBA, gl.UNSIGNED_BYTE, null));

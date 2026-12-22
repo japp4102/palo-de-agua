@@ -83,19 +83,3 @@ export function astros(ms) {
   const h = horarios(ms);
   return { sol: { ...p.sol, ...h.sol }, luna: { ...p.luna, ...h.luna } };
 }
-
-/** Instante de ese día en que el astro pasa más cerca de una dirección. Para arrastrarlo por el cielo. */
-export function instanteCercano(cual, ms, distancia) {
-  const inicio = Math.floor((ms - DESFASE) / DIA) * DIA + DESFASE;
-  let mejor = null;
-  let menor = Infinity;
-  const mirar = (t) => {
-    const p = posiciones(t)[cual];
-    if (p.altura < -4) return;
-    const d = distancia(p.dir) + Math.abs(t - ms) / 6e4 * 0.02;
-    if (d < menor) [menor, mejor] = [d, t];
-  };
-  for (let t = inicio; t < inicio + DIA; t += 6e5) mirar(t);
-  if (mejor !== null) for (let t = mejor - 6e5, fin = mejor + 6e5; t <= fin; t += 6e4) if (t >= inicio && t < inicio + DIA) mirar(t);
-  return mejor;
-}
