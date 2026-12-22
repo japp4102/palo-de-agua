@@ -384,6 +384,7 @@ function elegir(punto) {
 function irALaRespuesta() {
   const titulo = $('titular');
   titulo.focus({ preventScroll: true });
+  if (P.explorando()) return; // la tarjeta ya está a la vista
   // Se baja solo lo que haga falta para leer el titular: así el mapa y "¿Es aquí?" siguen a la vista.
   const r = titulo.getBoundingClientRect();
   if (r.top < $('cabeza').getBoundingClientRect().bottom || r.bottom > innerHeight - 8) titulo.scrollIntoView({ block: r.top < 0 ? 'center' : 'nearest' });
@@ -416,15 +417,36 @@ function nombrePunto() {
 
 // ------------------------------------------------------------------- URL
 
+/** La dirección vigente. El mapa a pantalla completa agrega una entrada al historial; al volver, la entrada vieja recibe esta. */
+let urlViva = location.href;
+let hashPropio = null;
+/** Conserva la marca del historial con la que el gesto atrás cierra el mapa. */
+function escribirURL(u) {
+  history.replaceState(history.state, '', u);
+  urlViva = location.href;
+}
+function reponerURL() {
+  if (location.href === urlViva) return;
+  const antes = location.hash;
+  history.replaceState(history.state, '', urlViva);
+  if (location.hash !== antes) hashPropio = location.hash; // este cambio no es un enlace nuevo
+}
+function alCambiarHash() {
+  const propio = hashPropio;
+  hashPropio = null;
+  if (propio === location.hash) return;
+  urlViva = location.href;
+  abrirEnlace();
+}
 function ponerURL(k, v) {
   const u = new URL(location.href);
   if (v === null) u.searchParams.delete(k);
   else u.searchParams.set(k, v);
-  history.replaceState(null, '', u);
+  escribirURL(u);
 }
 /** El punto va después del #, que el navegador no le envía a ningún servidor. */
 function quitarPuntoDeURL() {
-  if (location.hash.startsWith('#punto=')) history.replaceState(null, '', location.pathname + location.search);
+  if (location.hash.startsWith('#punto=')) escribirURL(location.pathname + location.search);
 }
 function puntoDeURL() {
   const m = /^#punto=(-?\d+(?:\.\d+)?),(-?\d+(?:\.\d+)?)$/.exec(location.hash);
@@ -603,7 +625,7 @@ function pintarHero(ahora, d, red) {
         : p('body-6', h('strong', { clase: 'body-4 cifras' }, `${num(d.r.mmh)} mm/h`), '. ', frases(lugarMedido(e), d.r.seca && (esZona() ? x.otraSeca : x.masCercanaSeca)(conKm(d.r.seca), hora(d.r.seca.t)), textoLectura(l))),
       d.lejos?.fuerte && p('nota body-5', icono('warning-circle'), h('span', null, x.alrededor(rotuloEst(d.lejos.fuerte), num(d.lejos.fuerte.distKm), claseDe(d.lejos.fuerte), num(N.ritmoDeP10m(d.lejos.fuerte.p10m)), hora(d.lejos.fuerte.t))))));
   }
-  const irAlDetalle = hayDato && h('button', { type: 'button', clase: 'boton boton-terciario button-sm', id: 'ver-detalle', onclick: () => $('detalle').scrollIntoView() }, x.verDetalle);
+  const irAlDetalle = hayDato && h('button', { type: 'button', clase: 'boton boton-terciario button-sm', id: 'ver-detalle', onclick: () => P.salirExplorar(() => $('detalle').scrollIntoView()) }, x.verDetalle);
   if (!E.punto && hayDato && red.miden) partes.push(h('div', { clase: 'acciones' }, irAlDetalle));
   if (E.punto) {
     partes.push(renglon(x.viene, p('body-6', queViene(ahora, d, l))));
@@ -1222,7 +1244,7 @@ function ubicar() {
 async function compartir() {
   const u = new URL(location.href);
   u.hash = `punto=${E.punto.lat.toFixed(4)},${E.punto.lon.toFixed(4)}`;
-  history.replaceState(null, '', u);
+  escribirURL(u);
   let msg = t().copiado;
   try {
     if (navigator.share && matchMedia('(pointer: coarse)').matches) {
@@ -1256,7 +1278,7 @@ function escuchar() {
   $('lugar').addEventListener('focus', () => { if (!D) cargarDirecciones().then(() => { if (document.activeElement === $('lugar') && $('lugar').value) mostrarLista(); }).catch(() => {}); });
   $('lugar').addEventListener('blur', cerrarLista);
   $('lugar').addEventListener('keydown', (ev) => {
-    if (ev.key === 'Escape') return cerrarLista();
+    if (ev.key === 'Escape') { if (!$('sugerencias').hidden) ev.stopPropagation(); return cerrarLista(); }
     if (ev.key !== 'ArrowDown' && ev.key !== 'ArrowUp') return undefined;
     if ($('sugerencias').hidden) mostrarLista();
     if (!opciones.length) return undefined;
@@ -1322,14 +1344,15 @@ function arrancar() {
   leerValle();
   render();
   P.leer();
+  P.retomar();
   setInterval(refrescar, 60000);
   document.addEventListener('visibilitychange', refrescar);
-  addEventListener('hashchange', abrirEnlace);
+  addEventListener('hashchange', alCambiarHash);
   addEventListener('online', reintentar);
   addEventListener('offline', render);
 }
 const P = crearPortada({
-  t, h, p, pintar, num, pedir, alDia, ponerURL,
+  t, h, p, pintar, num, pedir, alDia, ponerURL, reponerURL,
   idioma: () => E.idioma,
   estado: () => ({ punto: E.punto, sitios: E.sitios, leyendo: leyendoAun(lectura(Date.now())) }),
   tocar: (lat, lon, codigo) => { const e = E.sitios.find((q) => q.codigo === codigo); if (e ? elegirEstacion(e) : elegir({ lat, lon, origen: 'mapa' })) irALaRespuesta(); },

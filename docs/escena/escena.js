@@ -3,18 +3,20 @@
 //   const e = crearEscena(lienzo, { baseGeo: 'geo/', calidad: 'auto', movimiento: true, alTocar, alMoverHora, alFallar, idioma });
 //   e.poner({ horaMs, punto, estaciones, modelo, nubes, rayos, simulada });
 //
-// Además de lo acordado ofrece: ocupado(), girar(), inclinar(), acercar(), verCielo(), idioma(), y las opciones
-// margenes, gestos ('pagina' | 'completo'), alElegirEstacion(id) y alSimular(minuto, corre).
+// Además de lo acordado ofrece: ocupado(), girar(), inclinar(), acercar(), verCielo(), desplazar(), irA(), seVe(), asomar(),
+// verNorte(), gestos(modo), idioma(), y las opciones
+// margenes, gestos ('pagina' | 'completo'), alElegirEstacion(id), alSimular(minuto, corre), alManejar() cuando alguien
+// mueve el mapa y alGirar(grados) cuando cambia el rumbo.
 // La tormenta simulada se maneja con simular({ minuto, correr }).
 import { astros, instanteCercano, posiciones } from './astros.js';
 import { NIVELES, crearGobernador, escala, nivelInicial } from './calidad.js';
-import { VALLE, LIMITES, crearCamara } from './camara.js';
+import { VALLE, crearCamara } from './camara.js';
 import { LADO, campoReal, mide, nubesVigentes } from './campo.js';
 import { crearDibujo, luzDe } from './dibujo.js';
 import { crearEdificios } from './edificios.js';
 import { crearVias } from './vias.js';
 import { crearCapaMetro } from './metro.js';
-import { aLat, aLon, aX, aZ, dentro, limitar } from './geo.js';
+import { aX, aZ, limitar } from './geo.js';
 import { conectarGestos } from './gestos.js';
 import { abrirGL } from './gl.js';
 import { horaDe, textosDe } from './idioma.js';
@@ -88,6 +90,8 @@ export function crearEscena(lienzo, opciones = {}) {
   let msCuadro = 0;
   let borde = null;
   let activoHasta = 0;
+  let rumbo = null;
+  let tentativo = null; // dónde quedaría el pin mientras se sabe si el toque era uno solo
 
   const ahora = () => datos.horaMs + (Date.now() - recibidoEn);
   const horaCielo = () => horaFija ?? ahora();
@@ -199,7 +203,8 @@ export function crearEscena(lienzo, opciones = {}) {
   function pintar(dt) {
     const cielo = posiciones(horaCielo());
     const vista = camara.calcular(W, H, margen);
-    const { dist } = camara.actual;
+    const { dist, giro } = camara.actual;
+    if (rumbo === null || Math.abs(giro - rumbo) > 0.4) { rumbo = giro; op.alGirar?.(giro); }
     const rayos = new Float32Array(12);
     if (datos.simulada && sim.corre) {
       tormenta.paso(reloj, sim.minuto);
@@ -211,7 +216,7 @@ export function crearEscena(lienzo, opciones = {}) {
     });
     const z = libre();
     marcas.pintar({
-      W, H, densidad: capa2d.width / W, t: reloj, dt, quieto, libre: z, ocupadas: zonas, nivel: nivel(), cielo, calles: capas.nombres ? vias.nombres(vista.foco, dist) : [], paradas: capas.metro && capas.nombres ? metro.rotulos(vista.foco, dist, horaCielo()) : [], punto: datos.punto,
+      W, H, densidad: capa2d.width / W, t: reloj, dt, quieto, libre: z, ocupadas: zonas, nivel: nivel(), cielo, calles: capas.nombres ? vias.nombres(vista.foco, dist) : [], paradas: capas.metro && capas.nombres ? metro.rotulos(vista.foco, dist, horaCielo()) : [], punto: datos.punto, tentativo,
       estaciones: datos.estaciones, rayos: datos.rayos, tormenta: datos.simulada ? tormenta.rayos : null, verDatos: velo > 0.5, capas, dist,
       ahoraMs: ahora(), idioma: op.idioma, mira: mira ? centro() : null,
     });
@@ -219,16 +224,7 @@ export function crearEscena(lienzo, opciones = {}) {
 
   // --- manejo ---
   const centro = () => { const v = camara.vista; return [W * (0.5 + v.sx / 2), H * (0.5 - v.sy / 2)]; };
-  function sueloEn(x, y) {
-    const d = camara.rayoDe(x, y);
-    const { ojo } = camara.vista;
-    for (let t = 0.05; t < 130; t += 0.03 + t * 0.006) {
-      const p = ojo.map((v, k) => v + d[k] * t);
-      const [lat, lon] = [aLat(p[2]), aLon(p[0])];
-      if (dentro(lat, lon) && p[1] < terreno.altura(lat, lon)) return { lat, lon };
-    }
-    return null;
-  }
+  const sueloEn = camara.sueloEn;
   const despertar = () => { activoHasta = performance.now() + 4000; tocarCuadro(); };
   function ponerHora(ms) { horaFija = ms; marcas.olvidar(); despertar(); }
   function seguirBorde(dt) {
@@ -246,12 +242,24 @@ export function crearEscena(lienzo, opciones = {}) {
     op.alMoverHora?.(ms);
   }
 
+  const manejar = () => { op.alManejar?.(); despertar(); };
   const acciones = {
-    mover(m) { camara.mover(m); despertar(); },
-    soltar(v) { if (!quieto) camara.soltar(v); },
-    frenar: () => camara.frenar(),
-    enElLimite: (lejos) => (lejos ? camara.meta.dist >= LIMITES.dist[1] - 0.01 : camara.meta.dist <= LIMITES.dist[0] + 0.01),
+    mover(m) { camara.mover(m); manejar(); },
+    desplazar(derecha, adelante) { camara.desplazar(derecha, adelante); manejar(); },
+    orbitar(giro, incl) { camara.orbitar(giro, incl); manejar(); },
+    tomar(x, y) { camara.tomar(x, y); manejar(); },
+    llevar(x, y, m) { camara.llevar(x, y, m); manejar(); },
+    acercarA(x, y, cuanto) { camara.acercarA(x, y, cuanto); manejar(); },
+    soltar(ms) { if (quieto) camara.frenar(); else camara.soltar(ms); despertar(); },
+    frenar() { camara.frenar(); tocarCuadro(); },
+    enElLimite: (lejos) => camara.enElLimite(lejos),
     buscar: (x, y) => marcas.buscar(x, y),
+    /** Señala de una vez lo que se tocó; con null quita la señal. */
+    marcar(p) {
+      const q = p && marcas.buscar(...p);
+      tentativo = !p || q?.tipo === 'astro' || q?.tipo === 'cielo' ? null : q ?? sueloEn(...p);
+      despertar();
+    },
     tocar(x, y) {
       const q = marcas.buscar(x, y);
       if (q?.tipo === 'astro') { escena.verCielo(q.cual); return; }
@@ -265,6 +273,7 @@ export function crearEscena(lienzo, opciones = {}) {
     elegirCentro() { const p = sueloEn(...centro()); if (p) op.alTocar?.(p.lat, p.lon, { estacion: null }); },
     usarTeclado(v) { if (mira !== v) { mira = v; tocarCuadro(); } },
     verValle: () => escena.verValle(),
+    verNorte: () => escena.verNorte(),
     verCielo: (cual) => escena.verCielo(cual),
   };
 
@@ -288,6 +297,26 @@ export function crearEscena(lienzo, opciones = {}) {
       camara.volar({ lat, lon, dist: Math.min(camara.actual.dist, dist), incl: limitar(camara.actual.incl, 20, 40) });
       despertar();
     },
+    /** Va al punto a esa distancia exacta, se esté más cerca o más lejos. */
+    irA(lat, lon, dist = 1.6) { camara.volar({ lat, lon, dist, incl: limitar(camara.actual.incl, 24, 45) }); despertar(); },
+    /** true si el punto cae dentro del cuadro, aunque algo de la página lo tape. */
+    seVe(lat, lon) {
+      const [x, y, w] = camara.proyectar(aX(lon), terreno.altura(lat, lon), aZ(lat));
+      return w > 0 && x > 0 && x < W && y > 0 && y < H;
+    },
+    /** Si el punto no se ve en lo que la página deja libre, lo trae sin cambiar la distancia ni el rumbo. */
+    asomar(lat, lon) {
+      const [x, y, w] = camara.proyectar(aX(lon), terreno.altura(lat, lon), aZ(lat));
+      const z = libre();
+      const aire = 28;
+      // El pin sube unos 40 puntos desde el suelo: tampoco queda bajo el crédito ni bajo un botón.
+      const bajoAlgo = zonas.some((o) => x + 16 > o.x && x - 16 < o.x + o.ancho && y + 8 > o.y && y - 48 < o.y + o.alto);
+      if (w > 0 && !bajoAlgo && x > z.x + aire && x < z.x + z.ancho - aire && y > z.y + aire && y < z.y + z.alto - aire) return;
+      camara.volar({ lat, lon });
+      despertar();
+    },
+    /** El norte arriba. */
+    verNorte() { camara.volar({ giro: 0 }, 7); despertar(); },
     verValle() { camara.volar({ ...(datos.simulada ? VISTA_TORMENTA : VALLE) }); despertar(); },
     simular({ minuto, correr } = {}) {
       if (Number.isFinite(minuto)) sim.minuto = limitar(minuto, 0, MINUTOS);
@@ -306,6 +335,11 @@ export function crearEscena(lienzo, opciones = {}) {
     },
     girar(grados) { acciones.mover({ giro: grados }); },
     inclinar(grados) { acciones.mover({ incl: grados }); },
+    desplazar(derecha, adelante) { acciones.desplazar(derecha, adelante); },
+    /** Acerca hacia el centro de lo que queda libre. */
+    acercarAlCentro(factor = 1.5) { acciones.acercarA(...centro(), 1 / factor); },
+    /** 'pagina': un dedo en vertical es de la página. 'completo': todos los dedos son del mapa. */
+    gestos(modo) { op.gestos = modo; mano.modo(modo); },
     /** Con un punto elegido a la vista, al acercar el punto va hacia el centro de lo que queda libre y no hacia un borde. */
     acercar(factor = 1.35) {
       const { meta } = camara; const antes = meta.dist; const q = datos.punto;
@@ -340,7 +374,7 @@ export function crearEscena(lienzo, opciones = {}) {
     if (!vivo()) return;
     fin.abort();
     detener();
-    soltarGestos();
+    mano.soltar();
     vigia.disconnect();
     observador.disconnect();
     g?.destruir();
@@ -360,7 +394,7 @@ export function crearEscena(lienzo, opciones = {}) {
   lienzo.setAttribute('tabindex', lienzo.getAttribute('tabindex') ?? '0');
   describir();
   camara.saltar();
-  const soltarGestos = conectarGestos(lienzo, acciones, { gestos: op.gestos });
+  const mano = conectarGestos(lienzo, acciones, { gestos: op.gestos });
   const vigia = new IntersectionObserver(([e]) => { enPantalla = e.isIntersecting; if (enPantalla) tocarCuadro(); else detener(); });
   vigia.observe(lienzo);
   const observador = new ResizeObserver(medir);

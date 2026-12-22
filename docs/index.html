@@ -3,7 +3,7 @@
 <html lang="es" data-mapa="3d">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Palo de Agua: mapa de lluvia en vivo de Medellín</title>
 <meta name="description" content="Escribe tu dirección y mira si se mide lluvia cerca, qué espera el modelo y qué hacer antes de salir. Mapa 3D del Valle de Aburrá con datos abiertos, en vivo.">
 <meta name="author" content="John Alejandro Pérez Pérez">
@@ -59,6 +59,7 @@
   <form id="buscar" class="buscar" role="search" autocomplete="off" novalidate>
     <label class="oculto" for="lugar" data-t="buscarRotulo">¿Qué dirección o zona quieres mirar?</label>
     <div class="buscar-fila">
+      <button type="button" class="boton boton-secundario button-sm solo-explorar" id="salir-explorar" data-t="salirExplorar">Salir</button>
       <div class="campo">
         <span class="icono" data-icono="magnifying-glass" aria-hidden="true"></span>
         <input id="lugar" class="body-3" type="text" inputmode="search" enterkeyhint="search" maxlength="80" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="sugerencias" aria-describedby="buscar-ayuda" spellcheck="false">
@@ -79,7 +80,18 @@
 
   <div id="ventana" class="ventana" aria-hidden="true"></div>
 
-  <p id="credito-mapa" class="credito-mapa"><a class="caption-5" href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer"><span>© OpenStreetMap contributors</span></a></p>
+  <p id="credito-mapa" class="credito-mapa"><a class="caption-5" href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer"><span>© OpenStreetMap contributors</span></a><span id="credito-metro" class="caption-5 solo-explorar" data-t="metroCorto">Metro: horario programado</span></p>
+
+  <div id="viajes" class="viajes solo-explorar">
+    <button type="button" class="boton boton-secundario button-sm" id="m-cuadra" data-t="verCuadra" hidden>Ver mi cuadra</button>
+    <button type="button" class="boton boton-secundario button-sm" id="m-valle" data-t="vistaTodo">Todo el valle</button>
+  </div>
+  <div id="mandos" class="mandos solo-explorar" role="group" aria-label="Mover el mapa">
+    <button type="button" class="boton boton-secundario boton-icono" id="m-capas" aria-expanded="false" aria-controls="controles"><span class="icono" data-icono="capas" aria-hidden="true"></span><span class="oculto" data-t="capasBoton">Capas</span></button>
+    <button type="button" class="boton boton-secundario boton-icono" id="m-norte"><svg id="aguja" class="aguja" viewBox="0 0 24 24" aria-hidden="true"><path class="aguja-norte" d="M12 1l5 11H7z"/><path class="aguja-sur" d="M12 23l5-11H7z"/></svg><span class="oculto" id="m-norte-texto">Poner el norte arriba</span></button>
+    <button type="button" class="boton boton-secundario boton-icono" id="m-acercar"><span class="icono" data-icono="mas" aria-hidden="true"></span><span class="oculto" data-t="acercar">Acercar</span></button>
+    <button type="button" class="boton boton-secundario boton-icono" id="m-alejar"><span class="icono" data-icono="menos" aria-hidden="true"></span><span class="oculto" data-t="alejar">Alejar</span></button>
+  </div>
 
   <div id="tiempo" class="panel tiempo" role="group">
     <div class="tiempo-fila">
@@ -92,6 +104,7 @@
   </div>
 
   <div id="panel-respuesta" class="panel">
+    <button type="button" class="boton boton-terciario boton-icono solo-explorar" id="plegar" aria-expanded="false" aria-controls="hero-datos"><span class="icono" data-icono="flecha" aria-hidden="true"></span><span class="oculto" id="plegar-texto">Ver la respuesta completa</span></button>
     <div id="hero" class="hero" aria-busy="true">
       <h1 id="titular" class="heading-4" tabindex="-1" data-t="cargandoTitular">Leyendo las estaciones del valle</h1>
       <div id="hero-datos" class="hero-datos"></div>
@@ -110,6 +123,7 @@
 
   <div id="botones-mapa" class="botones-mapa">
     <button type="button" class="boton boton-secundario button-sm solo-real" id="ver-simulada" disabled><span class="icono" data-icono="cloud-rain" aria-hidden="true"></span><span data-t="verSimulada">Ver una tormenta simulada</span></button>
+    <button type="button" class="boton boton-primario button-sm solo-real" id="explorar" disabled><span class="icono" data-icono="explorar" aria-hidden="true"></span><span data-t="explorar">Explorar el mapa</span></button>
     <button type="button" class="boton boton-secundario button-sm" id="abrir-controles" aria-expanded="false" aria-controls="controles">Controles</button>
     <div id="controles" class="panel controles" hidden></div>
   </div>

@@ -1,41 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { inflateSync } from 'node:zlib';
+import { png } from './png.mjs';
 import {
   ALTO, ALTO_PEDIDO, ANCHO, ANCHO_PEDIDO, CAJA, alturaAproxM, colorATemperatura, grisTibio, horasCandidatas,
   leerNubes, nubesDesdeRGBA, temperaturasDesdeRGBA, urlNubes,
 } from '../docs/nubes.js';
 
-/** Lector de PNG RGBA de 8 bits, lo justo para las imagenes de ejemplo. */
-function png(bytes) {
-  const b = Buffer.from(bytes);
-  let [i, ancho, alto] = [8, 0, 0];
-  const partes = [];
-  while (i < b.length) {
-    const n = b.readUInt32BE(i);
-    const tipo = b.toString('latin1', i + 4, i + 8);
-    if (tipo === 'IHDR') [ancho, alto] = [b.readUInt32BE(i + 8), b.readUInt32BE(i + 12)];
-    if (tipo === 'IDAT') partes.push(b.subarray(i + 8, i + 8 + n));
-    i += 12 + n;
-  }
-  const r = inflateSync(Buffer.concat(partes));
-  const paso = ancho * 4;
-  const o = new Uint8Array(paso * alto);
-  for (let y = 0; y < alto; y += 1) {
-    const filtro = r[y * (paso + 1)];
-    for (let k = 0; k < paso; k += 1) {
-      const a = k >= 4 ? o[y * paso + k - 4] : 0;
-      const u = y ? o[(y - 1) * paso + k] : 0;
-      const c = y && k >= 4 ? o[(y - 1) * paso + k - 4] : 0;
-      const q = a + u - c;
-      const [pa, pb, pc] = [Math.abs(q - a), Math.abs(q - u), Math.abs(q - c)];
-      const paeth = pa <= pb && pa <= pc ? a : pb <= pc ? u : c;
-      o[y * paso + k] = r[y * (paso + 1) + 1 + k] + [0, a, u, (a + u) >> 1, paeth][filtro];
-    }
-  }
-  return { ancho, alto, rgba: o };
-}
 const archivo = (n) => readFileSync(new URL(`./fixtures/${n}`, import.meta.url));
 const tormenta = archivo('nubes_tormenta_2026-10-20T2000.png');
 const vacia = archivo('nubes_vacia.png');
