@@ -1,6 +1,7 @@
 // Árboles: sus mallas y su paso a la tarjeta. Dónde va cada uno lo decide siembra.js, en un hilo aparte para no trabar la escena.
 import { CUADROS, ESPECIES, FLOTANTES, crearSiembra } from './siembra.js';
 import { RELIEVE, limitar } from './geo.js';
+import { pedir } from './pedir.js';
 
 // --- mallas ---
 // Vértice: posición (alto 1, copa de ancho 1), normal y parte: 0 tronco; de 1 a 2 hoja, según la luz que le llega.
@@ -129,7 +130,7 @@ export function crearArboles(g, terreno, cancelar, base = 'geo/') {
   let [turno, enviada, vieja, movida, enviadaEn] = [0, null, null, 0, 0];
   const mandados = new Map(); // cuadros que ya tiene la siembra
   let [mapa, salto, riel, firma, repasa, antes] = [null, 0, null, '', 0, 0];
-  fetch(`${base}canchas.bin`, { signal: cancelar }).then((r) => (r.ok ? r.arrayBuffer() : null)).then((b) => { if (b) obrero.enviar({ canchas: new Uint8Array(b) }); }).catch(() => {});
+  pedir(`${base}canchas.bin`, { signal: cancelar }).then((b) => obrero.enviar({ canchas: new Uint8Array(b) })).catch(() => {}); // sin canchas los árboles nacen igual
 
   function preparar() {
     const formas = mallas();

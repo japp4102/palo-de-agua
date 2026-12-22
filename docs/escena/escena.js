@@ -443,6 +443,11 @@ export function crearEscena(lienzo, opciones = {}) {
     listo = true;
     despertar();
     op.alListo?.();
+    const afinar = (archivo, usar, siFalla = () => {}) => leerImagen(`${base}${archivo}`, fin.signal).then((x) => { if (vivo()) { usar(x); tocarCuadro(); } x.close(); }).catch(siFalla);
+    // El verde va en todas las calidades y se pide ya: sin él no nace ningún árbol, y detrás del relieve completo (1,1 MB) llegaba tarde.
+    const verde = (archivo, cual, veces = 4) => afinar(archivo, (x) => dibujo.verde(x, cual), () => { if (veces > 1 && vivo()) setTimeout(() => { if (vivo()) verde(archivo, cual, veces - 1); }, 8000); });
+    verde('verde.png', 'region');
+    verde('verde_valle.png', 'valle');
     // El detalle (relieve completo y edificios de lejos) no compite con las lecturas de lluvia por la misma señal.
     await op.antesDelDetalle?.();
     if (!vivo()) return;
@@ -453,10 +458,6 @@ export function crearEscena(lienzo, opciones = {}) {
       if (vivo()) { dibujo.relieve(r); medir(); }
       r.close();
     } catch { /* queda el ligero */ }
-    const afinar = (archivo, usar) => leerImagen(`${base}${archivo}`, fin.signal).then((x) => { if (vivo()) { usar(x); tocarCuadro(); } x.close(); }).catch(() => {});
-    // El verde va en todas las calidades: sin él las laderas y los barrios quedan pelados.
-    afinar('verde.png', (x) => dibujo.verde(x));
-    afinar('verde_valle.png', (x) => dibujo.verde(x, 'valle'));
     // Lo que sigue solo afina la vista. En la calidad liviana, la de un celular sencillo, ni se pide.
     if (!vivo() || gobernador.nivel === 'liviana') return;
     if (gobernador.nivel === 'alta') afinar('calles.png', (x) => dibujo.calles(x));
