@@ -1,0 +1,6 @@
+# Salida local del recolector
+salida/
+datos/
+node_modules/
+*.log
+.env

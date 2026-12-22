@@ -1,0 +1,11 @@
+{
+  "name": "palo-de-agua",
+  "description": "Mapa de lluvia en vivo de Medellín y el Valle de Aburrá, en 3D, con datos abiertos",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "pruebas": "node --test pruebas/*.test.mjs && node pruebas/diseno.mjs",
+    "ver": "node pruebas/servidor.mjs"
+  }
+}
