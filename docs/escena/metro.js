@@ -1,5 +1,6 @@
 // El sistema Metro en la escena: vías, viaductos, torres y cables quietos, y los vehículos según el horario.
 // Los modelos son cajas propias a escala, sin logos: en el mapa se agrandan un poco de lejos para que se vean.
+import { pedir } from './pedir.js';
 import { BUS, carril, crearMetro } from '../metro.js';
 import { FORMACION, MALLAS } from './coches.js';
 import { RELIEVE, aX, aZ } from './geo.js';
@@ -39,9 +40,7 @@ export function crearCapaMetro(g, base, cancelar, terreno) {
 
   (async () => {
     try {
-      const r = await fetch(`${base}metro.json`, { signal: cancelar });
-      if (!r.ok) throw new Error(String(r.status));
-      metro = crearMetro(await r.json());
+      metro = crearMetro(await pedir(`${base}metro.json`, { signal: cancelar }, (r) => r.json()));
     } catch { falla = true; }
   })();
 
