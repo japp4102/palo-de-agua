@@ -1,7 +1,7 @@
 // Cámara en órbita alrededor de un punto del mapa. Los botones y las teclas cambian el objetivo y la cámara lo sigue con
 // suavidad; el dedo y el ratón la llevan sin retraso, para que el lugar que se agarra no se suelte.
 // Al inclinar por encima del horizonte la cámara se queda en su sitio y mira al cielo.
-import { CAJA, aLat, aLon, aX, aZ, dentro, limitar } from './geo.js';
+import { CAJA, ORILLA, aLat, aLon, aX, aZ, dentro, limitar } from './geo.js';
 
 const R = Math.PI / 180;
 export const LIMITES = Object.freeze({ dist: [0.09, 58], incl: [-84, 85] });
@@ -12,8 +12,8 @@ const cruz = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[
 const punto = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 const unidad = (a) => { const l = Math.hypot(...a) || 1; return a.map((v) => v / l); };
 /** Lo que se mira no llega hasta el borde del relieve, donde el suelo se acaba. */
-const AIRE = 0.012;
-export const BORDE = Object.freeze({ lat: [CAJA.lat0 + AIRE, CAJA.lat1 - AIRE], lon: [CAJA.lon0 + AIRE, CAJA.lon1 - AIRE] });
+const AIRE = (a, b) => ((b - a) / 2) * (1 - ORILLA[0]);
+export const BORDE = Object.freeze({ lat: [CAJA.lat0 + AIRE(CAJA.lat0, CAJA.lat1), CAJA.lat1 - AIRE(CAJA.lat0, CAJA.lat1)], lon: [CAJA.lon0 + AIRE(CAJA.lon0, CAJA.lon1), CAJA.lon1 - AIRE(CAJA.lon0, CAJA.lon1)] });
 /** Lo que esté más lejos que esto (en veces la distancia al centro) o casi en el horizonte no se agarra: un pixel ahí son kilómetros. */
 const ALCANCE = 5;
 const RASANTE = 0.06;

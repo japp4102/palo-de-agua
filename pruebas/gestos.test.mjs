@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { BORDE, LIMITES, crearCamara } from '../docs/escena/camara.js';
-import { EXAGERACION, aX, aZ } from '../docs/escena/geo.js';
+import { CAJA, ORILLA, EXAGERACION, aX, aZ } from '../docs/escena/geo.js';
 import { GANANCIA, conectarGestos, dominante } from '../docs/escena/gestos.js';
 import { T } from '../docs/textos.js';
 import { textosDe } from '../docs/escena/idioma.js';
@@ -575,4 +575,10 @@ test('página agrandada por la persona: el mapa le deja los dedos al navegador h
   m.manda('pointerdown', 1, 100, 100); m.manda('pointermove', 1, 160, 100);
   assert.deepEqual(m.que(), []);
   m.mano.soltar();
+});
+
+test('borde: la mirada se detiene antes de la franja que se funde con el cielo y los municipios quedan en suelo firme', () => {
+  const e = (lat, lon) => Math.max(Math.abs((lat - (CAJA.lat0 + CAJA.lat1) / 2) / ((CAJA.lat1 - CAJA.lat0) / 2)), Math.abs((lon - (CAJA.lon0 + CAJA.lon1) / 2) / ((CAJA.lon1 - CAJA.lon0) / 2)));
+  for (const lat of BORDE.lat) for (const lon of BORDE.lon) assert.ok(e(lat, lon) <= ORILLA[0] + 1e-9);
+  for (const [n, lat, lon] of [['Amagá', 6.038, -75.702], ['Santa Fe', 6.557, -75.828], ['La Ceja', 6.031, -75.431], ['El Santuario', 6.137, -75.265]]) assert.ok(e(lat, lon) < ORILLA[0], n);
 });
