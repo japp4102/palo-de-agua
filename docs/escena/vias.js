@@ -17,6 +17,7 @@ export function crearVias(g, base, cancelar) {
   let version = 0;
   let falla = false;
   let nombres = null;
+  let porClave = null;
 
   async function indice() {
     cuadros = [];
@@ -29,6 +30,7 @@ export function crearVias(g, base, cancelar) {
         const [z, x] = clave.split('_').map(Number);
         return { clave, x0: RELIEVE.x0 + x * ax, x1: RELIEVE.x0 + (x + 1) * ax, z0: RELIEVE.z0 + z * az, z1: RELIEVE.z0 + (z + 1) * az, estado: 'pendiente' };
       });
+      porClave = new Map(cuadros.map((c) => [c.clave, c]));
       version += 1;
     } catch { falla = true; }
   }
@@ -42,6 +44,7 @@ export function crearVias(g, base, cancelar) {
       const datos = new Uint8Array(await r.arrayBuffer());
       if (cancelar.aborted) return;
       c.n = Math.floor(datos.length / BYTES);
+      c.datos = datos; // los árboles la usan para no nacer sobre la calzada
       const b = g.buffer(datos);
       c.v = g.malla([[0, tira, 2], [1, b, 4, gl.UNSIGNED_SHORT, true, BYTES, 0, 1], [2, b, 1, gl.UNSIGNED_BYTE, false, BYTES, 8, 1]]);
       c.estado = 'listo';
@@ -73,6 +76,8 @@ export function crearVias(g, base, cancelar) {
       }
       return cerca.sort((a, b) => b.clase - a.clase || a.d - b.d).slice(0, 9);
     },
+    /** Cuadro por columna y fila. */
+    cuadro(x, z) { return porClave?.get(`${z}_${x}`); },
     get version() { return version; },
     get pendientes() { return pidiendo; },
     get falla() { return falla; },
