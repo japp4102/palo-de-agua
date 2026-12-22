@@ -8,6 +8,7 @@ Overpass el 22-dic-2026; `descarga.log` guarda la dirección del servicio pero n
 
 ```
 python geo/escena_datos.py [carpeta]   # relieve.png, calles.png, vias/, edificios/  (numpy, scipy y Pillow; unos 3 minutos)
+python geo/vias3d.py [carpeta]         # vias3d/: rasante, peralte, taludes, puentes y túneles (numpy y scipy; unos 3 minutos)
 python geo/metro_datos.py [carpeta]    # metro.json: líneas, estaciones y salidas programadas
 python geo/worldcover.py [carpeta]     # baja de ESA WorldCover solo los bloques de la zona (tope de 15 MB) y arma el recorte
 python geo/adornos.py [carpeta]        # verde.png, verde_valle.png, canchas.bin y texturas.jpg
@@ -37,6 +38,55 @@ OpenStreetMap. Al sur de la latitud 6,00 solo hay OpenStreetMap, porque el recor
 La posición de cada árbol es aproximada y sale de esa cobertura satelital de 2021: `docs/escena/siembra.js` los siembra en sitios
 fijos donde el grado lo permite, y quita los que caen en un techo, una calzada, la vía del metro, una cancha o el agua. La
 especie y el tamaño no son datos. Al lado de las calles pone unos pocos aunque el satélite solo vea construcción.
+
+## Vías en 3D (`docs/geo/vias3d/`)
+
+`python geo/vias3d.py [carpeta] [--graficas carpeta_de_capturas]` y `node --test pruebas/vias3d.test.mjs`. Usa además
+`_fuentes-osm/puentes/` (puentes.json, tuneles.json, troncales.json) y `_fuentes-relieve/`.
+
+**Ninguna altura ni peralte es dato oficial.** La rasante se calcula suavizando el relieve (unos 38 m por punto) con un
+tope de pendiente por clase (troncal 8 %, enlace y primaria 10 %, secundaria 12 %, terciaria 16 %, sin clasificar 20 %, residencial 22 %, servicio 18 %), curvas verticales, la
+misma cota en los empalmes, gálibo buscado de 6 m en los cruces a desnivel, tablero sobre el suelo en los puentes y recta
+entre bocas en los túneles. El peralte es `v² / (127 R)` sin contar fricción (troncal 70 km/h, primaria 50, secundaria 40,
+las demás 30 y 20 en servicio; enlaces 40), entre 2 % y 8 %, promediado en unos 50 m. Ancho: `width`; si no, carriles por
+3,65 a 3,0 m; si no, el típico de la clase.
+
+Entran todas las troncales, primarias y secundarias; los puentes de 20 m o más y los túneles para carros; y las vías
+menores donde al menos la mitad del largo del eje (más de 150 m) tiene pendiente lateral (terreno a 40 m a cada lado) de
+12 % en terciaria, 18 % en sin clasificar o 28 % en residencial. El metro no entra porque la escena ya dibuja sus
+viaductos desde `metro.json`; no se ha comprobado el gálibo entre los puentes viales y el viaducto del Metro.
+
+`indice.json`: `nx`, `nz` (24 x 24 sobre la caja), `bytes` (14), `margen` (250 m), `clases`, `berma` (metros por lado y
+por clase), `talud`, `cuadros` (`"fila_columna": bytes`; la fila 0 es la del norte), `bocas`
+(`[x, z, y, rumbo, ancho, largo]`, rumbo hacia adentro en grados desde el norte) y `obras`
+(`[tipo, nombre, largo_m, alto_m, lat, lon]`; en puentes `alto_m` es la mayor altura sobre el suelo dibujado y en
+túneles la mayor cobertura). `x` y `z` de las bocas van en metros desde la esquina noroccidental de la caja
+(`x = (lon + 75,92) * 110600`, `z = (6,62 - lat) * 111200`).
+
+Cada `fila_columna.bin` es una seguidilla de puntos de 14 bytes, en orden LE. Los puntos seguidos forman una tira; los
+tramos van de un punto al siguiente.
+
+| Byte | Tipo | Contenido |
+|---|---|---|
+| 0 | u16 | x: `v / 65535 * (cx + 2 * margen) - margen + columna * cx`, con `cx` = ancho de la caja / 24 |
+| 2 | u16 | z: igual con la fila |
+| 4 | u16 | cota de la rasante en el eje, metros sobre el mar por 16 (sin la exageración de 1,75) |
+| 6 | u8 | ancho de calzada en cuartos de metro (sin berma) |
+| 7 | i8 | pendiente de la media calzada izquierda, en milésimas: cuánto sube del eje hacia el borde |
+| 8 | i8 | igual para la derecha |
+| 9 | u8 | 1 primer punto de una tira; 2 puente; 4 túnel; 8 aquí va una pila; 16 un solo sentido; bits 5 a 7: clase |
+| 10 | u8, i8 | talud izquierdo: distancia desde el borde de la berma en cuartos de metro; altura del pie respecto al borde en medios metros |
+| 12 | u8, i8 | talud derecho |
+
+Izquierda y derecha se miran en el sentido de los puntos. En metros de la escena (x al oriente, z al sur), la derecha de
+un rumbo `(dx, dz)` es `(-dz, dx)`. La cota de un borde es `y + pendiente * (ancho / 2)`; la berma sigue la misma
+pendiente. Altura del pie positiva es corte y negativa terraplén (1 a 1 y 1,5 a 1). Si la distancia es el tope (24 m) el
+talud no alcanzó el suelo y ahí va un muro. Las banderas de puente y túnel valen para el tramo que sale del punto; en
+puentes y túneles los taludes no se usan. Los cortes van contra el suelo de calidad alta (`relieve.png` completo).
+
+`lejos.png` (lo escribe `geo/vias3d_lejos.py`, que `vias3d.py` llama al final) cubre toda la caja: rojo troncales y primarias,
+verde túneles. La escena (`docs/escena/vias3d.js`) no usa los taludes guardados: los vuelve a calcular contra la malla que
+esté dibujando, y en los cortes no recorta el suelo, sino que pinta la vía adelantando su profundidad.
 
 ## Cómo se ubica una dirección
 

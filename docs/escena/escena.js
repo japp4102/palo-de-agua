@@ -15,6 +15,7 @@ import { LADO, campoReal, mide, nubesVigentes } from './campo.js';
 import { crearDibujo, luzDe } from './dibujo.js';
 import { crearEdificios } from './edificios.js';
 import { crearVias } from './vias.js';
+import { crearVias3d } from './vias3d.js';
 import { crearCapaMetro } from './metro.js';
 import { aX, aZ, limitar } from './geo.js';
 import { conectarGestos } from './gestos.js';
@@ -55,7 +56,7 @@ export function crearEscena(lienzo, opciones = {}) {
   const camara = crearCamara(terreno.altura);
   const marcas = crearMarcas({ lienzo: capa2d, camara, terreno, textos: () => textos });
   const tormenta = crearTormenta();
-  const capas = { nubes: true, lluvia: true, rayos: true, edificios: true, estaciones: true, nombres: true, metro: true };
+  const capas = { nubes: true, lluvia: true, rayos: true, edificios: true, estaciones: true, nombres: true, metro: true, calles: true };
 
   let datos = { horaMs: Date.now(), punto: null, estaciones: [], modelo: null, nubes: null, rayos: [], simulada: false };
   let recibidoEn = Date.now(); // el reloj de la pared sigue aunque el celular se duerma
@@ -75,6 +76,7 @@ export function crearEscena(lienzo, opciones = {}) {
   let casas = null;
   let vias = null;
   let metro = null;
+  let vias3d = null;
   let gobernador = null;
   let W = 0;
   let H = 0;
@@ -197,7 +199,7 @@ export function crearEscena(lienzo, opciones = {}) {
     }
     sucio = false;
     // Con la escena quieta solo se vuelve a pintar si algo cambia o faltan edificios por llegar.
-    if (!quieto || casas.pendientes || vias.pendientes || metro.pendientes || dibujo.arboles.pendientes) { if (quieto) sucio = true; animacion = requestAnimationFrame(cuadro); }
+    if (!quieto || casas.pendientes || vias.pendientes || vias3d.pendientes || vias3d.faltaArmar || metro.pendientes || dibujo.arboles.pendientes) { if (quieto) sucio = true; animacion = requestAnimationFrame(cuadro); }
   }
 
   function pintar(dt) {
@@ -212,11 +214,11 @@ export function crearEscena(lienzo, opciones = {}) {
     }
     dibujo.cuadro({
       w: lienzo.width, h: lienzo.height, t: quieto ? 40 : reloj, quieto, vista, cielo, luz: luzDe(cielo), nivel: nivel(), capas, velo, rayos, dist,
-      ...resumen, vias, metro: capas.metro ? metro.cuadro({ ms: horaCielo(), dist, foco: vista.foco, ojo: vista.ojo }) : null, casas: capas.edificios ? casas.elegir({ dist, conCentro: conDetalle, ojo: vista.ojo, foco: vista.foco, ve: visor(vista.M), nivel: nivel(), t: () => reloj, quieto }) : [],
+      ...resumen, vias, vias3d, metro: capas.metro ? metro.cuadro({ ms: horaCielo(), dist, foco: vista.foco, ojo: vista.ojo }) : null, casas: capas.edificios ? casas.elegir({ dist, conCentro: conDetalle, ojo: vista.ojo, foco: vista.foco, ve: visor(vista.M), nivel: nivel(), t: () => reloj, quieto }) : [],
     });
     const z = libre();
     marcas.pintar({
-      W, H, densidad: capa2d.width / W, t: reloj, dt, quieto, libre: z, ocupadas: zonas, nivel: nivel(), cielo, calles: capas.nombres ? vias.nombres(vista.foco, dist) : [], paradas: capas.metro && capas.nombres ? metro.rotulos(vista.foco, dist, horaCielo()) : [], punto: datos.punto, tentativo,
+      W, H, densidad: capa2d.width / W, t: reloj, dt, quieto, libre: z, ocupadas: zonas, nivel: nivel(), cielo, calles: capas.nombres ? [...vias3d.nombres(vista.foco, dist), ...vias.nombres(vista.foco, dist)] : [], paradas: capas.metro && capas.nombres ? metro.rotulos(vista.foco, dist, horaCielo()) : [], punto: datos.punto, tentativo,
       estaciones: datos.estaciones, rayos: datos.rayos, tormenta: datos.simulada ? tormenta.rayos : null, verDatos: velo > 0.5, capas, dist,
       ahoraMs: ahora(), idioma: op.idioma, mira: mira ? centro() : null,
     });
@@ -422,6 +424,7 @@ export function crearEscena(lienzo, opciones = {}) {
       dibujo = crearDibujo(g, terreno);
       casas = crearEdificios(g, base, fin.signal);
       vias = crearVias(g, base, fin.signal);
+      vias3d = crearVias3d(g, base, fin.signal, terreno);
       metro = crearCapaMetro(g, base, fin.signal, terreno);
       dibujo.sembrar(casas, base, fin.signal);
       dibujo.vapor();

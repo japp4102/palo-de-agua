@@ -94,6 +94,7 @@ export function crearDibujo(g, terreno) {
     gl.useProgram(p);
     for (const [k, v] of Object.entries(U)) { const l = u[`t${k[0].toUpperCase()}${k.slice(1)}`]; if (l) gl.uniform1i(l, v); }
     if (!e) return u;
+    e.vias3d?.uniformes(u);
     const { vista: v, luz, cielo } = e;
     const f3 = (k, x) => u[k] && gl.uniform3fv(u[k], x);
     const f1 = (k, x) => u[k] && gl.uniform1f(u[k], x);
@@ -277,6 +278,7 @@ export function crearDibujo(g, terreno) {
 
       const conVias = e.vias && e.dist < 26;
       if (conVias) pintarVias(e);
+      e.vias3d?.preparar(e);
 
       const conNubes = e.capas.nubes && e.hayNubes && e.velo > 0.01;
       if (conNubes) {
@@ -346,6 +348,8 @@ export function crearDibujo(g, terreno) {
         gl.drawElements(gl.TRIANGLES, b.cuenta, gl.UNSIGNED_INT, b.inicio * 4);
         triangulos += b.cuenta / 3;
       }
+
+      e.vias3d?.dibujar(e, programa);
 
       if (e.luz.color[1] > 0.1) {
         // Sombras proyectadas al suelo; la plantilla evita que dos sombras se oscurezcan entre sí.

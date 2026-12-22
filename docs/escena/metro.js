@@ -215,6 +215,7 @@ export function crearCapaMetro(g, base, cancelar, terreno) {
           const q = punto(cam, en);
           const h = Math.hypot(q.dx, q.dz) || 1e-6;
           if (modo === 'bus') {
+            q.y = terreno.alturaVia?.(q.x, q.z, q.y) ?? q.y; // sigue la calzada en 3D donde la haya
             // El sombreador de los coches corre todo bus s * 0,00195 km a la derecha: aquí se compensa para dejarlo en su carril.
             const corrido = carrilEn(cam, en, s) / 1000 - s * 0.00195;
             q.x -= (q.dz / h) * corrido; q.z += (q.dx / h) * corrido;

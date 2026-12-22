@@ -2,6 +2,7 @@
 import { RELIEVE } from './geo.js';
 import { REGION } from './campo.js';
 import { CAJA_VALLE } from './siembra.js';
+import { V3D_ARBOL, V3D_SUELO } from './vias3d-glsl.js';
 
 const f = (v) => v.toFixed(4);
 export const NUBE = Object.freeze({ base: 7.4, alto: 3.4 }); // altura ilustrativa: el satélite no la mide aquí
@@ -50,14 +51,14 @@ vec3 pintaLluvia(vec3 c,vec2 p,float luz,float fuerza){
   return mix(c,vec3(.74,.62,1.)*(.55+luz*.55),e*(.10+raya*(.34+.4*k.g))*fuerza*1.3*cerca*uCapa.y);}
 `;
 
-const ARBOL = `in vec3 a;in vec4 b;in vec4 g;in vec4 nm;uniform float uEspecie;out vec3 p;out vec3 n;out vec3 q;flat out vec3 k;out float hoja;
+const ARBOL = `${V3D_ARBOL}in vec3 a;in vec4 b;in vec4 g;in vec4 nm;uniform float uEspecie;out vec3 p;out vec3 n;out vec3 q;flat out vec3 k;out float hoja;
 void main(){
   float h=b.w,c=cos(g.x),s=sin(g.x);vec3 r=vec3(a.x*g.y,a.y,a.z*g.y)*h;
   // Viento: la copa se mece despacio y el pie no se mueve. Con movimiento reducido uT no avanza.
   float m=(sin(uT*.9+b.x*37.+b.z*23.)+.5*sin(uT*1.7+b.x*91.))*h*.014*a.y*a.y*(uEspecie>2.5&&uEspecie<3.5?1.8:1.);
   r.xz=mat2(c,-s,s,c)*r.xz;p=b.xyz+r+vec3(m,0.,m*.6);
   n=vec3(c*nm.x+s*nm.z,nm.y,-s*nm.x+c*nm.z);q=r*1000.+g.w*70.;hoja=nm.w;k=vec3(floor(g.z),fract(g.z),g.w);
-  gl_Position=uV*vec4(p,1.);}`;
+  gl_Position=v3dTapa(b.xz)?vec4(2.,2.,2.,1.):uV*vec4(p,1.);}`;
 // Paletas: ciudad, monte, guayacán amarillo, guayacán rosado y yarumo blanco.
 const PALETA = `vec3 c0=k.x<.5?mix(vec3(.095,.185,.055),vec3(.235,.320,.095),k.y):k.x<1.5?mix(vec3(.075,.165,.060),vec3(.185,.285,.090),k.y):k.x<2.5?mix(vec3(.86,.60,.05),vec3(.95,.74,.12),k.y):k.x<3.5?mix(vec3(.74,.36,.52),vec3(.88,.55,.66),k.y):vec3(.44,.52,.41);`;
 const HOJAS = (cerca) => `${COLOR}${PINTA_LLUVIA}
@@ -127,6 +128,7 @@ void main(){
   relieve: [`in vec2 a;out vec3 p;void main(){vec2 q=vec2(${f(RELIEVE.x0)},${f(RELIEVE.z0)})+a*vec2(${f(RELIEVE.ancho)},${f(RELIEVE.alto)});p=vec3(q.x,altura(q),q.y);gl_Position=uV*vec4(p,1.);}`,
     `${COLOR}${PINTA_LLUVIA}
 in vec3 p;out vec4 o;uniform sampler2D tFina,tAmplia,tVerde,tValle,tDosel;uniform vec4 uFina,uAmplia;uniform vec3 uVerde;uniform sampler2DArray tFotos;uniform float uFotos;
+${V3D_SUELO}
 void main(){
   vec2 t=uvR(p.xz);vec4 g=texture(tFormas,t);vec3 n;n.xz=g.xy*2.-1.;n.y=sqrt(max(.02,1.-dot(n.xz,n.xz)));
   vec3 v=p-uOjo;float ds=length(v),z=p.y/1.75,cerca=1.-smoothstep(4.,16.,ds);
@@ -170,6 +172,8 @@ void main(){
   vec2 ta=(p.xz-uAmplia.xy)/uAmplia.z,tf=(p.xz-uFina.xy)/uFina.z;
   float da=uAmplia.w*(1.-smoothstep(.44,.5,max(abs(ta.x-.5),abs(ta.y-.5)))),df=uFina.w*(1.-smoothstep(.44,.5,max(abs(tf.x-.5),abs(tf.y-.5))));
   vec4 calle=mix(texture(tAmplia,ta)*da,texture(tFina,tf),df);float detalle=max(da,df);
+  // Vías en 3D: bajo la malla y sobre los túneles no va la calle pintada; de lejos, las principales en claro.
+  vec4 z3=v3dZona(p.xz);vec2 lj=texture(tLejos,t).rg;float quita=max(z3.r,lj.g),linea=lj.r*smoothstep(5.,13.,ds)*(1.-z3.a)*step(-.5,uV3d.w);calle*=1.-quita;via*=1.-quita;b*=1.-.42*z3.g;b=mix(b,vec3(.82,.76,.62),linea*.8);via=max(via,linea*.5);
   b=mix(b,mix(vec3(.70,.67,.61),vec3(.40,.40,.40),cerca),mix(via*.28,smoothstep(.35,.8,via)*.75,cerca)*(1.-detalle));
   b=mix(b,vec3(.60,.58,.54),calle.r*.85);vec3 brea=vec3(.215,.22,.235)*(.92+.16*grano);if(uFotos>.5&&ds<1.6)brea*=mix(vec3(1.),texture(tFotos,vec3(p.xz*240.,2.)).rgb/vec3(0.355,0.352,0.332),(1.-smoothstep(.3,1.6,ds))*.8);b=mix(b,brea,calle.g*.94);b=mix(b,vec3(.86,.80,.58),calle.b*.8);
   via=mix(via,max(calle.a,calle.g*.66),detalle);
@@ -351,20 +355,20 @@ void main(){
 in vec3 p;in vec3 n;in vec3 tono;out vec4 o;
 void main(){vec3 v=p-uOjo;float ds=length(v);vec3 c=pintaLluvia(tono,p.xz,.45+.40*n.y,.34);c+=destello(p.xz,26.)*.22;o=vec4(fin(neblina(c,v,ds)),1.);}`],
   // Sombra: el contorno de la copa llevado al suelo en la dirección de la luz.
-  arbolSombra: [`in vec2 a;in vec4 b;in vec4 g;uniform float uEspecie;out vec2 q;out float s;
+  arbolSombra: [`${V3D_ARBOL}in vec2 a;in vec4 b;in vec4 g;uniform float uEspecie;out vec2 q;out float s;
 void main(){
   float h=b.w,w=h*g.y*.47,cy=uEspecie<.5?.74:uEspecie<1.5?.62:uEspecie<2.5?.55:uEspecie<3.5?.8:.66,ry=h*(uEspecie<.5?.20:uEspecie<2.5&&uEspecie>1.5?.42:uEspecie>2.5&&uEspecie<3.5?.16:.32);
   vec3 l=uLuz,u=normalize(cross(l,vec3(0.,1.,.001))),v=cross(u,l),c=u*a.x*w+v*a.y*sqrt(v.y*v.y*ry*ry+(1.-v.y*v.y)*w*w);
   float y=max(0.,cy*h+c.y);vec3 p=b.xyz+vec3(c.x,0.,c.z);p.xz-=l.xz/max(l.y,.16)*y;p.y=altura(p.xz)+.006;
-  q=a;s=g.w*50.;gl_Position=uV*vec4(p,1.);}`,
+  q=a;s=g.w*50.;gl_Position=v3dTapa(b.xz)?vec4(2.,2.,2.,1.):uV*vec4(p,1.);}`,
     `in vec2 q;in float s;out vec4 o;
 void main(){float r=length(q);if(r+N(q*4.+s)*.5>1.12)discard;o=vec4(.02,.03,.06,.40*clamp(uLuzColor.g,0.,1.));}`],
   // Mancha de contacto al pie de los que no proyectan su sombra. b: x y z y radio. Cae un poco hacia el lado contrario de la luz.
-  arbolMancha: [`in vec2 a;in vec4 b;out vec2 q;
+  arbolMancha: [`${V3D_ARBOL}in vec2 a;in vec4 b;out vec2 q;
 void main(){
   vec2 d=-uLuz.xz/max(uLuz.y,.35)*.45;vec2 e=normalize(d+1e-4);float l=min(length(d),.8);
   vec2 r=a+e*dot(a,e)*l*.6+d*.7;vec2 p=b.xz+r*b.w;q=a;
-  gl_Position=uV*vec4(p.x,b.y+altura(p)-altura(b.xz)+.0015,p.y,1.);}`,
+  gl_Position=v3dTapa(b.xz)?vec4(2.,2.,2.,1.):uV*vec4(p.x,b.y+altura(p)-altura(b.xz)+.0015,p.y,1.);}`,
     `in vec2 q;out vec4 o;void main(){o=vec4(.02,.03,.05,.52*(1.-smoothstep(.25,1.,length(q)))*clamp(uLuzColor.g,0.,1.));}`],
 
   // Vehículos modelados (coches.js). b: x y z y sentido; g: escala, giro, cabeceo, modo; h: color de la línea y largo medio.
@@ -446,4 +450,5 @@ void main(){
   o=vec4(forma,smoothstep(0.,1.,smoothstep(.12,.78,detalle)),0.,1.);}`],
 };
 
+export const TROZOS = { COLOR, PINTA_LLUVIA };
 export const fuente = (texto) => CABEZA + COMUN + texto;
