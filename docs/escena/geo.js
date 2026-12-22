@@ -15,6 +15,8 @@ export const RELIEVE = Object.freeze({
   x0: aX(CAJA.lon0), z0: aZ(CAJA.lat1),
   ancho: (CAJA.lon1 - CAJA.lon0) * KX, alto: (CAJA.lat1 - CAJA.lat0) * KZ,
 });
+/** Franja del borde (0 centro, 1 orilla) donde el suelo se funde con el cielo. La mirada se detiene antes. */
+export const ORILLA = Object.freeze([0.945, 0.998]);
 export const dentro = (lat, lon) => lon > CAJA.lon0 && lon < CAJA.lon1 && lat > CAJA.lat0 && lat < CAJA.lat1;
 export const km = (a, b) => Math.hypot((a.lon - b.lon) * KX, (a.lat - b.lat) * KZ);
 export const limitar = (v, a, b) => Math.max(a, Math.min(b, v));

@@ -1,5 +1,5 @@
 // Sombreadores GLSL. Todos leen la lluvia y las nubes de la misma textura (campo.js): sin dato no hay dibujo.
-import { RELIEVE } from './geo.js';
+import { ORILLA, RELIEVE } from './geo.js';
 import { REGION } from './campo.js';
 import { CAJA_VALLE } from './siembra.js';
 
@@ -15,6 +15,8 @@ uniform vec2 uPx;uniform float uT,uIlum,uDia,uOcaso,uNoche;uniform vec4 uRayo[3]
 uniform sampler2D tAlto,tCalles,tRuido,tCampo,tFormas,tSombra;
 const float BASE=${f(NUBE.base)},ALTO=${f(NUBE.alto)};
 vec2 uvR(vec2 p){return (p-vec2(${f(RELIEVE.x0)},${f(RELIEVE.z0)}))/vec2(${f(RELIEVE.ancho)},${f(RELIEVE.alto)});}
+// Todo lo que pisa el suelo se funde con el cielo en la misma franja: así no quedan árboles ni casas en el aire.
+float orilla(vec2 p){vec2 t=abs(uvR(p)-.5)*2.;return smoothstep(${f(ORILLA[0])},${f(ORILLA[1])},max(t.x,t.y));}
 vec2 uvC(vec2 p){return (p-vec2(${f(REGION.x0)},${f(REGION.z0)}))/${f(REGION.lado)};}
 float altura(vec2 p){vec2 s=vec2(textureSize(tAlto,0));return textureLod(tAlto,(clamp(uvR(p),0.,1.)*(s-1.)+.5)/s,0.).r;}
 vec4 campo(vec2 p){return textureLod(tCampo,uvC(p),0.);}
@@ -30,7 +32,7 @@ vec3 cielo(vec3 d){
   vec3 m=mix(vec3(.24,.17,.36),vec3(.78,.36,.34),a*a);
   z=mix(z,vec3(.11,.13,.30),uOcaso*.75);
   vec3 c=mix(h,z,pow(e,.72));return mix(c,m,uOcaso*.55*exp(-pow((e-.17)/.13,2.)));}
-vec3 neblina(vec3 c,vec3 v,float ds){return mix(c,cielo(vec3(v.x,.02*ds,v.z)/ds),1.-exp(-ds*ds/5200.));}
+vec3 neblina(vec3 c,vec3 v,float ds){return mix(c,cielo(vec3(v.x,.02*ds,v.z)/ds),1.-exp(-ds*ds/5200.)*(1.-orilla(uOjo.xz+v.xz)));}
 vec3 fin(vec3 c){c=c/(1.+c*.20)*1.12;return c+(azar(gl_FragCoord.xy)-.5)/170.;}
 vec3 destello(vec2 p,float ancho){vec3 s=vec3(0.);for(int i=0;i<3;i++){vec2 d=p-uRayo[i].xy;s+=uRayo[i].w*vec3(.62,.70,1.)*exp(-dot(d,d)/ancho);}return s;}
 `;
@@ -200,8 +202,7 @@ void main(){
   c+=agua*onda*(uLuzColor*.05+uAmbiente*.05+uNoche*vec3(.03,.045,.07));
   c=pintaLluvia(c,p.xz,.50+.42*n.y*mix(.62,1.,uDia)*(.55+.45*so),.60);
   c+=destello(p.xz,26.)*(.30+.7*n.y)*.8;
-  float borde=smoothstep(.80,.995,max(abs(t.x-.5),abs(t.y-.5))*2.);
-  c=neblina(c,v,ds);c=mix(c,cielo(vec3(v.x,.02*ds,v.z)/ds),borde);
+  c=neblina(c,v,ds);
   o=vec4(fin(c),1.);}`],
 
   edificio: [`in vec3 a;in vec4 b;in vec2 g;uniform float uAlza,uSombra;out vec3 p;out vec3 n;out vec2 w;out float s;flat out float alto;
@@ -351,21 +352,21 @@ void main(){
 in vec3 p;in vec3 n;in vec3 tono;out vec4 o;
 void main(){vec3 v=p-uOjo;float ds=length(v);vec3 c=pintaLluvia(tono,p.xz,.45+.40*n.y,.34);c+=destello(p.xz,26.)*.22;o=vec4(fin(neblina(c,v,ds)),1.);}`],
   // Sombra: el contorno de la copa llevado al suelo en la dirección de la luz.
-  arbolSombra: [`in vec2 a;in vec4 b;in vec4 g;uniform float uEspecie;out vec2 q;out float s;
+  arbolSombra: [`in vec2 a;in vec4 b;in vec4 g;uniform float uEspecie;out vec2 q;out float s;out float z;
 void main(){
   float h=b.w,w=h*g.y*.47,cy=uEspecie<.5?.74:uEspecie<1.5?.62:uEspecie<2.5?.55:uEspecie<3.5?.8:.66,ry=h*(uEspecie<.5?.20:uEspecie<2.5&&uEspecie>1.5?.42:uEspecie>2.5&&uEspecie<3.5?.16:.32);
   vec3 l=uLuz,u=normalize(cross(l,vec3(0.,1.,.001))),v=cross(u,l),c=u*a.x*w+v*a.y*sqrt(v.y*v.y*ry*ry+(1.-v.y*v.y)*w*w);
   float y=max(0.,cy*h+c.y);vec3 p=b.xyz+vec3(c.x,0.,c.z);p.xz-=l.xz/max(l.y,.16)*y;p.y=altura(p.xz)+.006;
-  q=a;s=g.w*50.;gl_Position=uV*vec4(p,1.);}`,
-    `in vec2 q;in float s;out vec4 o;
-void main(){float r=length(q);if(r+N(q*4.+s)*.5>1.12)discard;o=vec4(.02,.03,.06,.40*clamp(uLuzColor.g,0.,1.));}`],
+  q=a;s=g.w*50.;z=1.-orilla(p.xz);gl_Position=uV*vec4(p,1.);}`,
+    `in vec2 q;in float s;in float z;out vec4 o;
+void main(){float r=length(q);if(r+N(q*4.+s)*.5>1.12)discard;o=vec4(.02,.03,.06,.40*z*clamp(uLuzColor.g,0.,1.));}`],
   // Mancha de contacto al pie de los que no proyectan su sombra. b: x y z y radio. Cae un poco hacia el lado contrario de la luz.
-  arbolMancha: [`in vec2 a;in vec4 b;out vec2 q;
+  arbolMancha: [`in vec2 a;in vec4 b;out vec2 q;out float z;
 void main(){
   vec2 d=-uLuz.xz/max(uLuz.y,.35)*.45;vec2 e=normalize(d+1e-4);float l=min(length(d),.8);
-  vec2 r=a+e*dot(a,e)*l*.6+d*.7;vec2 p=b.xz+r*b.w;q=a;
+  vec2 r=a+e*dot(a,e)*l*.6+d*.7;vec2 p=b.xz+r*b.w;q=a;z=1.-orilla(p);
   gl_Position=uV*vec4(p.x,b.y+altura(p)-altura(b.xz)+.0015,p.y,1.);}`,
-    `in vec2 q;out vec4 o;void main(){o=vec4(.02,.03,.05,.52*(1.-smoothstep(.25,1.,length(q)))*clamp(uLuzColor.g,0.,1.));}`],
+    `in vec2 q;in float z;out vec4 o;void main(){o=vec4(.02,.03,.05,.52*z*(1.-smoothstep(.25,1.,length(q)))*clamp(uLuzColor.g,0.,1.));}`],
 
   // Vehículos modelados (coches.js). b: x y z y sentido; g: escala, giro, cabeceo, modo; h: color de la línea y largo medio.
   coche: [`in vec3 a;in vec4 b;in vec4 g;in vec4 h;in vec4 nm;out vec3 p;out vec3 n;out vec3 q;flat out vec4 k;flat out vec2 w;

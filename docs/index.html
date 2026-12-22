@@ -29,6 +29,8 @@
 <link rel="modulepreload" href="puntos.js">
 <link rel="modulepreload" href="textos.js">
 <link rel="modulepreload" href="portada.js">
+<link rel="modulepreload" href="hoja.js">
+<link rel="modulepreload" href="simbolos.js">
 <link rel="modulepreload" href="datos-mapa.js">
 <link rel="modulepreload" href="llegada.js">
 <script src="tema.js"></script>
@@ -42,7 +44,7 @@
 <header id="cabeza" class="cabeza">
   <div class="ancho barra">
     <p class="title-2" data-t="marca">Palo de Agua</p>
-    <div class="barra-controles">
+    <div id="ajustes" class="barra-controles">
       <div class="opciones" role="group" aria-label="Idioma / Language">
         <button type="button" class="opcion button-sm" data-idioma="es" lang="es" title="Español">ES</button>
         <button type="button" class="opcion button-sm" data-idioma="en" lang="en" title="English">EN</button>
@@ -60,14 +62,12 @@
   <form id="buscar" class="buscar" role="search" autocomplete="off" novalidate>
     <label class="oculto" for="lugar" data-t="buscarRotulo">¿Qué dirección o zona quieres mirar?</label>
     <div class="buscar-fila">
-      <button type="button" class="boton boton-secundario button-sm solo-explorar" id="salir-explorar" data-t="salirExplorar">Salir</button>
       <div class="campo">
-        <span class="icono" data-icono="magnifying-glass" aria-hidden="true"></span>
+        <button type="submit" class="boton-lupa" id="buscar-boton" data-nombre="buscarBoton" aria-label="Buscar"><span class="icono" data-icono="magnifying-glass" aria-hidden="true"></span></button>
         <input id="lugar" class="body-3" type="text" inputmode="search" enterkeyhint="search" maxlength="80" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="sugerencias" aria-describedby="buscar-ayuda" spellcheck="false">
-        <button type="button" class="boton-limpiar" id="limpiar" hidden><span class="icono" data-icono="x" aria-hidden="true"></span><span class="oculto" data-t="limpiar">Borrar y volver al valle</span></button>
+        <button type="button" class="boton-limpiar" id="limpiar" data-nombre="limpiar" aria-label="Borrar y volver al valle" hidden><span class="icono" data-icono="x" aria-hidden="true"></span></button>
         <ul id="sugerencias" class="sugerencias" role="listbox" hidden></ul>
       </div>
-      <button type="submit" class="boton boton-primario button-md" id="buscar-boton"><span class="icono" data-icono="magnifying-glass" aria-hidden="true"></span><span data-t="buscarBoton">Buscar</span></button>
       <button type="button" class="boton boton-secundario boton-icono" id="ubicacion"><span class="icono" data-icono="crosshair" aria-hidden="true"></span><span class="oculto" data-t="ubicacion">Usar mi ubicación</span></button>
     </div>
     <p id="buscar-ayuda" class="caption-2 apoyo" data-t="ayuda"></p>
@@ -81,31 +81,32 @@
 
   <div id="ventana" class="ventana" aria-hidden="true"></div>
 
-  <p id="credito-mapa" class="credito-mapa"><a class="caption-5" href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer"><span>© OpenStreetMap contributors</span></a><span id="credito-metro" class="caption-5 solo-explorar" data-t="metroCorto">Metro: horario programado</span></p>
+  <p id="credito-mapa" class="credito-mapa"><a class="caption-5" href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer"><span>© OpenStreetMap contributors</span></a><span id="credito-metro" class="caption-5" data-t="metroCorto">Metro: horario programado</span></p>
 
-  <div id="viajes" class="viajes solo-explorar">
-    <button type="button" class="boton boton-secundario button-sm" id="m-cuadra" data-t="verCuadra" hidden>Ver mi cuadra</button>
-    <button type="button" class="boton boton-secundario button-sm" id="m-valle" data-t="vistaTodo">Todo el valle</button>
-  </div>
-  <div id="mandos" class="mandos solo-explorar" role="group" aria-label="Mover el mapa">
-    <button type="button" class="boton boton-secundario boton-icono" id="m-capas" aria-expanded="false" aria-controls="controles"><span class="icono" data-icono="capas" aria-hidden="true"></span><span class="oculto" data-t="capasBoton">Capas</span></button>
-    <button type="button" class="boton boton-secundario boton-icono" id="m-norte"><svg id="aguja" class="aguja" viewBox="0 0 24 24" aria-hidden="true"><path class="aguja-norte" d="M12 1l5 11H7z"/><path class="aguja-sur" d="M12 23l5-11H7z"/></svg><span class="oculto" id="m-norte-texto">Poner el norte arriba</span></button>
-    <button type="button" class="boton boton-secundario boton-icono" id="m-acercar"><span class="icono" data-icono="mas" aria-hidden="true"></span><span class="oculto" data-t="acercar">Acercar</span></button>
-    <button type="button" class="boton boton-secundario boton-icono" id="m-alejar"><span class="icono" data-icono="menos" aria-hidden="true"></span><span class="oculto" data-t="alejar">Alejar</span></button>
+  <button type="button" class="boton boton-secundario redondo brujula" id="m-norte" hidden><svg id="aguja" class="aguja" viewBox="0 0 24 24" aria-hidden="true"><path class="aguja-norte" d="M12 1l5 11H7z"/><path class="aguja-sur" d="M12 23l5-11H7z"/></svg></button>
+
+  <button type="button" class="boton boton-primario button-sm otra-hora" id="otra-hora" hidden><span id="otra-hora-texto"></span><span class="icono" data-icono="x" aria-hidden="true"></span></button>
+
+  <!-- Los símbolos del mapa. En el mapa 3D, "mi ubicación" sale del buscador y queda primero en este grupo. -->
+  <div id="mandos" class="mandos" role="group" aria-label="Mapa">
+    <button type="button" class="boton boton-secundario redondo" id="m-punto" hidden><span class="icono" data-icono="map-pin" aria-hidden="true"></span></button>
+    <button type="button" class="boton boton-secundario redondo" id="m-vista"><span class="icono" data-icono="plano" aria-hidden="true"></span></button>
+    <button type="button" class="boton boton-secundario redondo" id="m-capas" data-nombre="capasBoton" aria-label="Capas y ajustes" aria-expanded="false" aria-controls="controles"><span class="icono" data-icono="capas" aria-hidden="true"></span></button>
+    <button type="button" class="boton boton-secundario redondo solo-raton" id="m-acercar" data-nombre="acercar" aria-label="Acercar"><span class="icono" data-icono="mas" aria-hidden="true"></span></button>
+    <button type="button" class="boton boton-secundario redondo solo-raton" id="m-alejar" data-nombre="alejar" aria-label="Alejar"><span class="icono" data-icono="menos" aria-hidden="true"></span></button>
   </div>
 
   <div id="tiempo" class="panel tiempo" role="group">
     <div class="tiempo-fila">
-      <input id="hora" class="hora-rango" type="range" min="0" max="0" value="0" step="1" disabled>
+      <p id="tiempo-texto" class="tiempo-texto"></p>
       <button type="button" class="boton boton-secundario button-sm" id="volver-ahora" data-t="volverAhora" hidden>Volver a ahora</button>
+      <button type="button" class="boton boton-terciario boton-icono" id="tiempo-info" data-nombre="leyendaBoton" aria-label="Qué significa lo que ves" aria-expanded="false" aria-controls="cielo-texto"><span class="icono" data-icono="info" aria-hidden="true"></span></button>
     </div>
-    <p id="tiempo-texto" class="tiempo-texto"></p>
-    <div id="tiempo-extremos" class="tiempo-extremos caption-5 apoyo" aria-hidden="true"></div>
-    <div id="cielo-texto" class="cielo-texto"></div>
+    <input id="hora" class="hora-rango" type="range" min="0" max="0" value="0" step="1" disabled>
+    <div id="cielo-texto" class="cielo-texto" hidden></div>
   </div>
 
   <div id="panel-respuesta" class="panel">
-    <button type="button" class="boton boton-terciario boton-icono solo-explorar" id="plegar" aria-expanded="false" aria-controls="hero-datos"><span class="icono" data-icono="flecha" aria-hidden="true"></span><span class="oculto" id="plegar-texto">Ver la respuesta completa</span></button>
     <div id="hero" class="hero" aria-busy="true">
       <h1 id="titular" class="heading-4" tabindex="-1" data-t="cargandoTitular">Leyendo las estaciones del valle</h1>
       <div id="hero-datos" class="hero-datos"></div>
@@ -122,14 +123,17 @@
     <div class="acciones"><button type="button" class="boton boton-primario button-sm" id="salir-simulada" data-t="salirSimulada">Volver a los datos reales</button></div>
   </div>
 
-  <div id="botones-mapa" class="botones-mapa">
-    <button type="button" class="boton boton-secundario button-sm solo-real" id="ver-simulada" disabled><span class="icono" data-icono="cloud-rain" aria-hidden="true"></span><span data-t="verSimulada">Ver una tormenta simulada</span></button>
-    <button type="button" class="boton boton-primario button-sm solo-real" id="explorar" disabled><span class="icono" data-icono="explorar" aria-hidden="true"></span><span data-t="explorar">Explorar el mapa</span></button>
-    <button type="button" class="boton boton-secundario button-sm" id="abrir-controles" aria-expanded="false" aria-controls="controles">Controles</button>
-    <div id="controles" class="panel controles" hidden></div>
+  <div id="controles" class="panel controles" role="region" aria-labelledby="t-controles" hidden>
+    <div class="controles-cabeza">
+      <h2 id="t-controles" class="title-3" data-t="capasBoton">Capas y ajustes</h2>
+      <button type="button" class="boton boton-terciario boton-icono" id="abrir-guia" data-nombre="guiaBoton" aria-label="Qué hace cada símbolo"><span class="icono" data-icono="ayuda" aria-hidden="true"></span></button>
+      <button type="button" class="boton boton-terciario boton-icono" id="cerrar-controles" data-nombre="cerrarControles" aria-label="Cerrar"><span class="icono" data-icono="x" aria-hidden="true"></span></button>
+    </div>
+    <div id="controles-cuerpo" class="controles-cuerpo"></div>
+    <div id="controles-ajustes" class="controles-ajustes"></div>
   </div>
 
-  <div id="cielo" class="panel cielo"></div>
+  <div id="guia" class="panel guia" role="dialog" aria-labelledby="t-guia" hidden></div>
 
   <section class="mapa-caja" aria-labelledby="t-mapa">
     <div class="mapa-cabeza">
@@ -147,7 +151,13 @@
 
 </section>
 
-<div class="ancho">
+<!-- En el celular la respuesta y el detalle van en esta hoja, encima del mapa. La arma portada.js; sin ella, la página se lee de corrido. -->
+<div id="hoja" class="hoja" hidden>
+  <button type="button" id="manija" class="manija"><span class="manija-barra"></span></button>
+  <div id="hoja-cuerpo" class="hoja-cuerpo"></div>
+</div>
+
+<div id="contenido" class="ancho">
 <div id="detalle" class="respuesta">
   <div class="respuesta-resto" id="resto"></div>
 
@@ -185,10 +195,10 @@
 </div>
 </main>
 
-<footer class="pie">
+<footer id="pie-pagina" class="pie">
   <div class="ancho pie-rejilla" id="pie"></div>
 </footer>
 <div id="anuncio" class="oculto" role="status" aria-live="polite"></div>
-<script type="module" src="app.js"></script>
+<script type="module" src="app.js" id="aplicacion"></script>
 </body>
 </html>

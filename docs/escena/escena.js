@@ -1,16 +1,16 @@
 // Escena 3D del Valle de Aburrá. Solo dibuja lo que recibe en poner(); sin dato no hay lluvia, nubes ni rayos.
 //
-//   const e = crearEscena(lienzo, { baseGeo: 'geo/', calidad: 'auto', movimiento: true, alTocar, alMoverHora, alFallar, idioma });
+//   const e = crearEscena(lienzo, { baseGeo: 'geo/', calidad: 'auto', movimiento: true, alTocar, alFallar, idioma });
 //   e.poner({ horaMs, punto, estaciones, modelo, nubes, rayos, simulada });
 //
 // Además de lo acordado ofrece: ocupado(), girar(), inclinar(), acercar(), verCielo(), desplazar(), irA(), seVe(), asomar(),
 // verNorte(), gestos(modo), idioma(), y las opciones
 // margenes, gestos ('pagina' | 'completo'), alElegirEstacion(id), alSimular(minuto, corre), alManejar() cuando alguien
-// mueve el mapa y alGirar(grados) cuando cambia el rumbo.
+// mueve el mapa y alMirar({ giro, incl, dist }) cuando cambia lo que se mira.
 // La tormenta simulada se maneja con simular({ minuto, correr }).
-import { astros, instanteCercano, posiciones } from './astros.js';
+import { astros, posiciones } from './astros.js';
 import { NIVELES, crearGobernador, escala, nivelInicial } from './calidad.js';
-import { VALLE, crearCamara } from './camara.js';
+import { LIMITES, VALLE, crearCamara } from './camara.js';
 import { LADO, campoReal, mide, nubesVigentes } from './campo.js';
 import { crearDibujo, luzDe } from './dibujo.js';
 import { crearEdificios } from './edificios.js';
@@ -27,6 +27,9 @@ import { MINUTOS, MINUTOS_POR_SEGUNDO, VISTA_TORMENTA, brillo, campoSimulado, cr
 export { astros };
 /** Los datos de lluvia, nubes y rayos valen para su hora. Si el cielo se mueve más que esto, se ocultan. */
 export const TOLERANCIA_MS = 15 * 6e4;
+/** Desde esta inclinación, en grados, ya se está mirando desde arriba. */
+export const MIRANDO_ARRIBA = 0;
+export const DESDE_ARRIBA = 62;
 /** Si la página deja de llamar a poner() por este tiempo, los datos ya no se muestran como actuales. */
 export const CADUCAN_MS = 30 * 6e4;
 
@@ -61,6 +64,7 @@ export function crearEscena(lienzo, opciones = {}) {
   let recibidoEn = Date.now(); // el reloj de la pared sigue aunque el celular se duerma
   let horaFija = null;
   let margen = { arriba: 0, derecha: 0, abajo: 0, izquierda: 0, ...op.margenes };
+  let margenPedido = margen;
   let zonas = [];
   let campo = new Uint8Array(LADO * LADO * 4);
   let campoSucio = true;
@@ -88,9 +92,8 @@ export function crearEscena(lienzo, opciones = {}) {
   let mira = false;
   let listo = false;
   let msCuadro = 0;
-  let borde = null;
   let activoHasta = 0;
-  let rumbo = null;
+  let avisada = null; // la última mirada que se le contó a la página
   let tentativo = null; // dónde quedaría el pin mientras se sabe si el toque era uno solo
 
   const ahora = () => datos.horaMs + (Date.now() - recibidoEn);
@@ -160,6 +163,8 @@ export function crearEscena(lienzo, opciones = {}) {
       if (capa2d.width !== w2 || capa2d.height !== h2) { capa2d.width = w2; capa2d.height = h2; }
     }
   }
+  /** La inclinación de un vuelo: si se mira desde arriba, así se queda. */
+  const ladeada = (incl) => (camara.meta.incl > DESDE_ARRIBA ? camara.meta.incl : incl);
   const libre = () => ({ x: margen.izquierda + 6, y: margen.arriba + 6, ancho: Math.max(60, W - margen.izquierda - margen.derecha - 12), alto: Math.max(60, H - margen.arriba - margen.abajo - 12) });
 
   // --- cuadro ---
@@ -182,15 +187,15 @@ export function crearEscena(lienzo, opciones = {}) {
     previo = ms;
     const paso = Math.min(dt, 0.1);
     if (!quieto) reloj += paso;
-    if (borde) seguirBorde(paso);
     if (datos.simulada && sim.corre && listo) {
       sim.minuto += paso * MINUTOS_POR_SEGUNDO;
       if (sim.minuto > MINUTOS) { sim.minuto = 0; tormenta.reiniciar(reloj); }
       op.alSimular?.(sim.minuto, true);
     }
     const movio = quieto ? (camara.saltar(), false) : camara.paso(paso);
-    if (movio) activoHasta = Math.max(activoHasta, ms + 1500);
-    nitidez(ms, dt, tope);
+    const cede = seguirMargen(paso);
+    if (movio || cede) activoHasta = Math.max(activoHasta, ms + 1500);
+    nitidez(ms, dt, tope, cede);
 
     const meta = datosVigentes() ? 1 : 0;
     velo = quieto ? meta : velo + limitar(meta - velo, -paso * 2.5, paso * 2.5);
@@ -207,10 +212,10 @@ export function crearEscena(lienzo, opciones = {}) {
   }
 
   /** Mide la velocidad y, con la cámara detenida, sube la resolución del lienzo (solo cambia al parar y al moverse). */
-  function nitidez(ms, dt, tope) {
+  function nitidez(ms, dt, tope, cede) {
     const c = camara.actual;
     const ahoraMira = `${c.lat} ${c.lon} ${c.dist} ${c.giro} ${c.incl}`;
-    if (ahoraMira !== mirada) { mirada = ahoraMira; movidaEn = ms; }
+    if (cede || ahoraMira !== mirada) { mirada = ahoraMira; movidaEn = ms; }
     if (listo && !asentado) {
       listoEn ||= ms;
       // Con señal mala pueden quedar pedidos colgados: a los 30 s se juzga de todos modos.
@@ -225,11 +230,29 @@ export function crearEscena(lienzo, opciones = {}) {
     else if (ms < activoHasta) gobernador.medir(dt, op.calidad === 'auto', !asentado);
   }
 
+  /** Cuando la hoja sube o baja, la vista se corre con ella y no de un salto. */
+  function seguirMargen(dt) {
+    if (margen === margenPedido) return false;
+    const k = quieto || !listo ? 1 : 1 - Math.exp(-dt * 14);
+    const lados = Object.keys(margenPedido);
+    margen = lados.every((l) => Math.abs(margenPedido[l] - margen[l]) * (1 - k) < 0.5) ? margenPedido
+      : Object.fromEntries(lados.map((l) => [l, margen[l] + (margenPedido[l] - margen[l]) * k]));
+    return true;
+  }
+  /** Avisa a la página cuando lo que se mira cambió lo suficiente para cambiar un botón. */
+  function avisarMirada() {
+    const { giro, incl, dist, lat, lon } = camara.actual;
+    const v = avisada;
+    if (v && Math.abs(giro - v.giro) < 0.4 && Math.abs(incl - v.incl) < 0.5 && Math.abs(Math.log(dist / v.dist)) < 0.02 && (Math.abs(lat - v.lat) + Math.abs(lon - v.lon)) * 111 < dist * 0.04) return;
+    avisada = { giro, incl, dist, lat, lon };
+    op.alMirar?.({ giro, incl, dist });
+  }
+
   function pintar(dt) {
     const cielo = posiciones(horaCielo());
     const vista = camara.calcular(W, H, margen);
-    const { dist, giro } = camara.actual;
-    if (rumbo === null || Math.abs(giro - rumbo) > 0.4) { rumbo = giro; op.alGirar?.(giro); }
+    const { dist } = camara.actual;
+    avisarMirada();
     const rayos = new Float32Array(12);
     if (datos.simulada && sim.corre) {
       tormenta.paso(reloj, sim.minuto);
@@ -241,7 +264,7 @@ export function crearEscena(lienzo, opciones = {}) {
     });
     const z = libre();
     marcas.pintar({
-      W, H, densidad: capa2d.width / W, t: reloj, dt, quieto, libre: z, ocupadas: zonas, nivel: nivel(), cielo, calles: capas.nombres ? vias.nombres(vista.foco, dist) : [], paradas: capas.metro && capas.nombres ? metro.rotulos(vista.foco, dist, horaCielo()) : [], punto: datos.punto, tentativo,
+      W, H, densidad: capa2d.width / W, t: reloj, dt, quieto, libre: z, ocupadas: zonas, nivel: nivel(), calles: capas.nombres ? vias.nombres(vista.foco, dist) : [], paradas: capas.metro && capas.nombres ? metro.rotulos(vista.foco, dist, horaCielo()) : [], punto: datos.punto, tentativo,
       estaciones: datos.estaciones, rayos: datos.rayos, tormenta: datos.simulada ? tormenta.rayos : null, verDatos: velo > 0.5, capas, dist,
       ahoraMs: ahora(), idioma: op.idioma, mira: mira ? centro() : null,
     });
@@ -252,26 +275,13 @@ export function crearEscena(lienzo, opciones = {}) {
   const sueloEn = camara.sueloEn;
   const despertar = () => { activoHasta = performance.now() + 4000; tocarCuadro(); };
   function ponerHora(ms) { horaFija = ms; marcas.olvidar(); despertar(); }
-  function seguirBorde(dt) {
-    // Al llevar el astro al borde, la vista gira para acompañarlo.
-    const [x, y] = borde.en;
-    const f = (v, max) => (v < max * 0.12 ? v / (max * 0.12) - 1 : v > max * 0.88 ? (v - max * 0.88) / (max * 0.12) : 0);
-    const [gx, gy] = [f(x, W), f(y, H)];
-    if (gx || gy) { camara.mover({ giro: gx * 40 * dt, incl: gy * 24 * dt }); llevarAstro(borde.cual, x, y); }
-  }
-  function llevarAstro(cual, x, y) {
-    const d = camara.rayoDe(x, y);
-    const ms = instanteCercano(cual, horaCielo(), (v) => Math.acos(limitar(v[0] * d[0] + v[1] * d[1] + v[2] * d[2], -1, 1)) * 57.3);
-    if (ms === null) return;
-    ponerHora(ms);
-    op.alMoverHora?.(ms);
-  }
-
   const manejar = () => { op.alManejar?.(); despertar(); };
   const acciones = {
     mover(m) { camara.mover(m); manejar(); },
     desplazar(derecha, adelante) { camara.desplazar(derecha, adelante); manejar(); },
-    orbitar(giro, incl) { camara.orbitar(giro, incl); manejar(); },
+    orbitar(giro, incl, conSuelo) { camara.orbitar(giro, incl, conSuelo); manejar(); },
+    /** true si la mirada está por encima del horizonte y casi no hay suelo en el cuadro. */
+    sinMapa: () => camara.actual.incl < MIRANDO_ARRIBA,
     tomar(x, y) { camara.tomar(x, y); manejar(); },
     llevar(x, y, m) { camara.llevar(x, y, m); manejar(); },
     acercarA(x, y, cuanto) { camara.acercarA(x, y, cuanto); manejar(); },
@@ -282,19 +292,15 @@ export function crearEscena(lienzo, opciones = {}) {
     /** Señala de una vez lo que se tocó; con null quita la señal. */
     marcar(p) {
       const q = p && marcas.buscar(...p);
-      tentativo = !p || q?.tipo === 'astro' || q?.tipo === 'cielo' ? null : q ?? sueloEn(...p);
+      tentativo = !p ? null : q ?? sueloEn(...p);
       despertar();
     },
     tocar(x, y) {
       const q = marcas.buscar(x, y);
-      if (q?.tipo === 'astro') { escena.verCielo(q.cual); return; }
-      if (q?.tipo === 'cielo') return;
       if (q?.tipo === 'estacion') { op.alElegirEstacion?.(q.id); op.alTocar?.(q.lat, q.lon, { estacion: q.id }); return; }
       const p = sueloEn(x, y);
       if (p) op.alTocar?.(p.lat, p.lon, { estacion: null });
     },
-    arrastrarAstro(cual, x, y) { borde = { cual, en: [x, y] }; llevarAstro(cual, x, y); },
-    finAstro() { borde = null; },
     elegirCentro() { const p = sueloEn(...centro()); if (p) op.alTocar?.(p.lat, p.lon, { estacion: null }); },
     usarTeclado(v) { if (mira !== v) { mira = v; tocarCuadro(); } },
     verValle: () => escena.verValle(),
@@ -318,12 +324,12 @@ export function crearEscena(lienzo, opciones = {}) {
     hora(ms) { ponerHora(ms ?? null); },
     /** Lleva la vista a un punto. Con hacia (otro punto, por ejemplo la estación donde llueve) caben los dos. */
     volarA(lat, lon, dist = 5, hacia = null) {
-      if (hacia) { camara.volar(camara.entre({ lat, lon }, hacia)); despertar(); return; }
-      camara.volar({ lat, lon, dist: Math.min(camara.actual.dist, dist), incl: limitar(camara.actual.incl, 20, 40) });
+      if (hacia) { const v = camara.entre({ lat, lon }, hacia); camara.volar({ ...v, incl: ladeada(v.incl) }); despertar(); return; }
+      camara.volar({ lat, lon, dist: Math.min(camara.actual.dist, dist), incl: ladeada(limitar(camara.actual.incl, 20, 40)) });
       despertar();
     },
     /** Va al punto a esa distancia exacta, se esté más cerca o más lejos. */
-    irA(lat, lon, dist = 1.6) { camara.volar({ lat, lon, dist, incl: limitar(camara.actual.incl, 24, 45) }); despertar(); },
+    irA(lat, lon, dist = 1.6) { camara.volar({ lat, lon, dist, incl: ladeada(limitar(camara.actual.incl, 24, 45)) }); despertar(); },
     /** true si el punto cae dentro del cuadro, aunque algo de la página lo tape. */
     seVe(lat, lon) {
       const [x, y, w] = camara.proyectar(aX(lon), terreno.altura(lat, lon), aZ(lat));
@@ -342,7 +348,9 @@ export function crearEscena(lienzo, opciones = {}) {
     },
     /** El norte arriba. */
     verNorte() { camara.volar({ giro: 0 }, 7); despertar(); },
-    verValle() { camara.volar({ ...(datos.simulada ? VISTA_TORMENTA : VALLE) }); despertar(); },
+    verValle() { const v = datos.simulada ? VISTA_TORMENTA : VALLE; camara.volar({ ...v, incl: ladeada(v.incl) }); despertar(); },
+    /** Desde arriba, como un plano, o inclinada, para ver el relieve y los edificios. Los vuelos conservan la que esté puesta. */
+    desdeArriba(v) { camara.volar({ incl: v ? LIMITES.incl[1] : 34 }, 7); despertar(); },
     simular({ minuto, correr } = {}) {
       if (Number.isFinite(minuto)) sim.minuto = limitar(minuto, 0, MINUTOS);
       if (correr !== undefined) sim.corre = Boolean(correr) && !quieto;
@@ -363,7 +371,7 @@ export function crearEscena(lienzo, opciones = {}) {
     desplazar(derecha, adelante) { acciones.desplazar(derecha, adelante); },
     /** Acerca hacia el centro de lo que queda libre. */
     acercarAlCentro(factor = 1.5) { acciones.acercarA(...centro(), 1 / factor); },
-    /** 'pagina': un dedo en vertical es de la página. 'completo': todos los dedos son del mapa. */
+    /** 'pagina': un dedo en vertical es de la página. 'completo': todos los dedos son del mapa. 'libre': la persona agrandó la página. */
     gestos(modo) { op.gestos = modo; mano.modo(modo); },
     /** Con un punto elegido a la vista, al acercar el punto va hacia el centro de lo que queda libre y no hacia un borde. */
     acercar(factor = 1.35) {
@@ -378,7 +386,7 @@ export function crearEscena(lienzo, opciones = {}) {
     capa(nombre, v) { if (nombre in capas) { capas[nombre] = Boolean(v); despertar(); } },
     /** margenes: puntos ocupados en cada borde (la vista se centra en lo que queda). rectangulos: [{x, y, ancho, alto}] sobre el lienzo. */
     ocupado(margenes = {}, rectangulos = []) {
-      margen = { arriba: 0, derecha: 0, abajo: 0, izquierda: 0, ...margenes };
+      margenPedido = { arriba: 0, derecha: 0, abajo: 0, izquierda: 0, ...margenes };
       zonas = rectangulos;
       tocarCuadro();
     },

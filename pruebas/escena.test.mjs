@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { astros, instanteCercano, posiciones } from '../docs/escena/astros.js';
+import { astros, posiciones } from '../docs/escena/astros.js';
 import { LADO, RADIO_MEDIDO_KM, campoReal, codificar, decodificar, leerCampo, leerCaja, mide, muestreador, nubesVigentes } from '../docs/escena/campo.js';
 import { MINUTOS, MINUTOS_POR_SEGUNDO, PAUSA_MINIMA_S, brillo, campoSimulado, crearTormenta } from '../docs/escena/simulada.js';
 import { acomodar, cruza } from '../docs/escena/etiquetas.js';
@@ -31,13 +31,6 @@ test('astros: la parte clara de la luna concuerda con la geometría que dibuja e
   }
   assert.ok(posiciones(co('2026-12-17', '20:00')).luna.creciente);
   assert.ok(!posiciones(co('2027-01-01', '04:00')).luna.creciente);
-});
-
-test('astros: arrastrar hasta donde está el sol devuelve esa hora', () => {
-  const ms = co('2026-12-22', '09:30');
-  const d = posiciones(ms).sol.dir;
-  const t = instanteCercano('sol', co('2026-12-22', '15:00'), (v) => Math.acos(Math.min(1, v[0] * d[0] + v[1] * d[1] + v[2] * d[2])) * 57.3);
-  assert.ok(minutos(t, ms) < 5);
 });
 
 test('campo: sin datos no hay lluvia ni nubes', () => {

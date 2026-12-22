@@ -4,6 +4,8 @@ import { elegirMapa, estacionesDelMapa, horaDelModelo, horasConDatos, masLluvia,
 import { horarioEspecial } from './metro.js';
 import { horaCorta } from './nucleo.js';
 import { PUNTOS_MODELO } from './puntos.js';
+import { crearHoja } from './hoja.js';
+import { conectarNombres, guiaVista, recordarGuia } from './simbolos.js';
 
 const URL_RAYOS = 'https://raw.githubusercontent.com/japp4102/palo-de-agua/datos/rayos.json';
 const MODELO_MS = 15 * 60000;
@@ -11,6 +13,12 @@ const MODELO_MAX_MS = 2 * 3600000;
 const CIELO_MS = 5 * 60000;
 /** Con señal lenta la escena espera a la primera respuesta, pero no más que esto. */
 const ESPERA_ESCENA_MS = 6000;
+/** Dónde el mapa abre a pantalla completa, con la respuesta en una hoja. La misma consulta está en tema.js. */
+const APP = '(max-width: 1079px), (pointer: coarse)';
+const GIRADO = 8; // grados: con menos que esto el norte ya está arriba
+const DESDE_ARRIBA = 62; // la misma de escena.js
+const CUADRA_KM = 0.5;
+const ICONOS_CAPA = { lluvia: 'cloud-rain', nubes: 'nube', rayos: 'rayo', estaciones: 'estacion', edificios: 'edificios', metro: 'metro', nombres: 'nombres' };
 
 const $ = (id) => document.getElementById(id);
 const html = document.documentElement;
@@ -43,14 +51,14 @@ export function crearPortada(pagina) {
   let elegidoMs = 0;
   let hayLluvia = false;
   let hayMedida = true;
-  let enAstro = false;
-  let explorando = false; // el mapa a pantalla completa
+  let app = false; // el mapa a pantalla completa, con la respuesta en la hoja
   let volviendo = false; // se pidió la entrada anterior del historial y aún no llega
-  let alVolver = null;
-  let bajada = 0;
   let tocado = null; // el último punto elegido sobre el mapa: ya se está mirando
   let manejadoMs = 0;
-  let rumbo = 0;
+  let mirada = { giro: 0, incl: 21, dist: 13 };
+  let mandos = ''; // lo último que se pintó en los símbolos
+  let conBotones = false; // en el panel, mover el mapa con botones
+  let guiaPuesta = false;
   const naci = Date.now();
   const capas = { lluvia: true, nubes: true, rayos: true, estaciones: true, edificios: true, metro: true, nombres: true };
 
@@ -82,23 +90,14 @@ export function crearPortada(pagina) {
       const { crearEscena } = await import('./escena/escena.js');
       if (modo !== '3d') return;
       escena = crearEscena($('lienzo'), {
-        baseGeo: 'geo/', calidad: 'auto', gestos: explorando ? 'completo' : 'pagina', movimiento: !quieto.matches, idioma: pagina.idioma(),
+        baseGeo: 'geo/', calidad: 'auto', gestos: modoGestos(), movimiento: !quieto.matches, idioma: pagina.idioma(),
         alTocar: (lat, lon, { estacion } = {}) => { if (simulada) return; tocado = { lat, lon }; pagina.tocar(lat, lon, estacion ?? null); },
         alManejar: () => { manejadoMs = Date.now(); },
-        alGirar: pintarNorte,
-        alMoverHora: (ms) => {
-          if (simulada) { escena.poner({ horaMs: ms, simulada: true }); return; }
-          // Arrastrar el sol llega muchas veces por segundo: los datos solo se cambian al pasar de hora o de 10 minutos.
-          const misma = horaMs !== null && horaDelModelo(horas(), ms)?.iniMs === horaDelModelo(horas(), horaPuesta)?.iniMs && Math.abs(ms - horaPuesta) < 10 * 60000;
-          horaMs = ms;
-          enAstro = true;
-          if (misma) pintarTiempo(); else alimentar(true);
-          enAstro = false;
-        },
+        alMirar: (v) => { mirada = v; pintarMandos(); },
         alSimular: pintarSimulada,
         antesDelDetalle: async () => { for (let i = 0; i < 40 && pagina.leyendoLluvia(); i += 1) await new Promise((r) => { setTimeout(r, 250); }); },
         alFallar: (que) => aPlano(que === 'sin_webgl2' ? 'sin_webgl2' : 'falla'),
-        alListo: () => { lista = true; $('escena-carga').hidden = true; alimentar(true); irAlPunto(); },
+        alListo: () => { lista = true; $('escena-carga').hidden = true; alimentar(true); irAlPunto(); if (!guiaVista() && !$('buscar').contains(document.activeElement)) abrirGuia(true); },
       });
       if (modo !== '3d') { escena = null; return; } // falló al crearse y ya se pasó al mapa plano
       for (const [k, v] of Object.entries(capas)) if (!v) escena.capa(k, false);
@@ -124,12 +123,13 @@ export function crearPortada(pagina) {
     $('escena-carga').hidden = false;
   }
   function aPlano(por) {
-    salirExplorar();
     simulada = false;
     delete html.dataset.simulada;
     modo = '2d';
     motivo = por;
     horaMs = null;
+    abrirControles(false);
+    abrirGuia(false);
     soltarEscena();
     mostrarModo();
     pagina.cambio();
@@ -144,7 +144,7 @@ export function crearPortada(pagina) {
     pagina.cambio();
     scrollTo({ top: 0 });
   }
-  function mostrarModo() { html.dataset.mapa = modo; }
+  function mostrarModo() { html.dataset.mapa = modo; acomodar(); }
 
   /** Lleva a la escena lo que hay ahora. Lo de otra hora va solo con el modelo: ni estaciones, ni nubes, ni rayos. */
   function alimentar(forzar = false) {
@@ -160,7 +160,7 @@ export function crearPortada(pagina) {
     const nueva = JSON.stringify([horaMs, pin, datos.estaciones.map((e) => [e.id, e.mmh, e.estado]), datos.modelo, datos.nubes?.tMs, C.rayos.ms, datos.rayos.length]);
     // Se renueva cada minuto aunque nada cambie: la escena oculta lo que nadie confirma en media hora.
     if (!forzar && nueva === huella && ahora - puestoMs < 50000) return;
-    if (!enAstro) escena.hora(horaMs);
+    escena.hora(horaMs);
     escena.poner({ horaMs: horaMs ?? ahora, ...datos });
     huella = nueva;
     hayMedida = horaMs !== null || !datos.estaciones.length || datos.estaciones.some((q) => q.estado === 'vigente');
@@ -177,7 +177,7 @@ export function crearPortada(pagina) {
     if (!escena || !lista || clave === puntoVisto) return;
     puntoVisto = clave;
     elegidoMs = Date.now();
-    const aqui = explorando && punto && tocado && Math.abs(punto.lat - tocado.lat) + Math.abs(punto.lon - tocado.lon) < 1e-6;
+    const aqui = app && punto && tocado && Math.abs(punto.lat - tocado.lat) + Math.abs(punto.lon - tocado.lon) < 1e-6;
     tocado = null;
     // Quien explora y toca el mapa ya está mirando ese lugar: la vista no se le mueve.
     if (aqui) { acompanada = true; medir(); escena.asomar(punto.lat, punto.lon); } else if (punto) volarAlPunto(punto); else escena.verValle();
@@ -200,9 +200,10 @@ export function crearPortada(pagina) {
     const lz = $('lienzo').getBoundingClientRect();
     const v = $('ventana').getBoundingClientRect();
     if (!lz.width || !v.width) return;
-    const zonas = ['buscar', 'panel-respuesta', 'simulacion', 'tiempo', 'botones-mapa', 'abrir-controles', 'explorar', 'controles', 'mandos', 'viajes'].map((id) => $(id).getBoundingClientRect()).concat(creditos).filter((r) => r.width && r.height)
+    if (hoja.movida) return; // se mide cuando la hoja llega a su sitio
+    const zonas = ['buscar', 'simulacion', 'mandos', 'm-norte', 'otra-hora', 'controles', 'guia', ...(app ? ['hoja'] : ['panel-respuesta', 'tiempo'])].map((id) => $(id).getBoundingClientRect()).concat(creditos).filter((r) => r.width && r.height)
       .map((r) => ({ x: Math.round(r.left - lz.left), y: Math.round(r.top - lz.top), ancho: Math.round(r.width), alto: Math.round(r.height) }));
-    const margen = { arriba: Math.round(v.top - lz.top), derecha: Math.round(lz.right - v.right), abajo: Math.round(lz.bottom - Math.min(v.bottom, explorando && !$('controles').hidden ? $('controles').getBoundingClientRect().top : Infinity)), izquierda: Math.round(v.left - lz.left) };
+    const margen = { arriba: Math.round(v.top - lz.top), derecha: Math.round(lz.right - v.right), abajo: Math.round(lz.bottom - Math.min(v.bottom, app && !$('controles').hidden ? $('controles').getBoundingClientRect().top : Infinity)), izquierda: Math.round(v.left - lz.left) };
     const nueva = JSON.stringify([margen, zonas]);
     if (nueva === medidas) return;
     medidas = nueva;
@@ -235,23 +236,24 @@ export function crearPortada(pagina) {
     const resumen = q?.hora ? (mas ? x.modeloDonde(mas.nombre, num(mas.mmh)) : x.modeloSeco) : '';
     let titulo;
     let detalle;
-    if (horaMs === null) { titulo = `${x.ahora}, ${horaCorta(ahora)}`; detalle = ps.length < 2 ? (C.horas.fallas ? x.horasSin : x.horasCarga) : (hayMedida ? x.ahoraDetalle : x.ahoraSinMedida); }
+    const vencido = horaMs === null && lista && escena?.estado().datosVisibles === false;
+    if (horaMs === null) { titulo = `${x.ahora}, ${horaCorta(ahora)}`; detalle = vencido ? x.datosOcultos : ps.length < 2 ? (C.horas.fallas ? x.horasSin : x.horasCarga) : (hayMedida ? x.ahoraDetalle : x.ahoraSinMedida); }
     else if (q) { titulo = `${cuandoEs(q.iniMs)}, ${rango(q.iniMs)}`; detalle = `${q.tipo === 'pasado' ? x.modeloPasado : x.modeloFuturo} ${resumen}`; }
     else { titulo = `${cuandoEs(horaMs)}, ${horaCorta(horaMs)}`; detalle = enCurso ? x.modeloEnCurso : x.soloCielo; }
     barra.setAttribute('aria-valuetext', titulo);
-    pintar($('tiempo-texto'), h('span', { clase: 'title-4' }, titulo), ' ', h('span', { clase: 'body-6 apoyo' }, horaMs === null ? detalle : `${detalle} ${x.sigueAhora}`));
+    // En hora actual basta la hora; lo demás está en la nota que abre el símbolo de información.
+    pintar($('tiempo-texto'), h('span', { clase: 'title-4' }, titulo), (horaMs !== null || vencido) && [' ', h('span', { clase: 'body-6 apoyo' }, detalle)], horaMs !== null && h('span', { clase: 'caption-5' }, x.sigueAhora));
     $('volver-ahora').hidden = horaMs === null;
-    const punta = (z) => h('span', null, z.iniMs === null ? x.ahora : `${cuandoEs(z.iniMs)}, ${horaCorta(z.iniMs)}`);
-    pintar($('tiempo-extremos'), ps.length > 1 && [punta(ps[0]), punta(ps.at(-1))]);
-    pintar($('cielo-texto'), leyendas(ahora));
-    if (explorando && !$('controles').hidden) pintarControles();
+    $('otra-hora').hidden = horaMs === null;
+    // En el celular la ficha comparte la fila con los símbolos: cabe la hora; el día y el rango van en la barra
+    $('otra-hora-texto').textContent = horaMs === null ? '' : horaCorta(q ? q.iniMs : horaMs);
+    $('otra-hora').setAttribute('aria-label', `${titulo}. ${x.volverAhora}`);
+    pintar($('cielo-texto'), horaMs === null && !vencido && p('caption-5', detalle), leyendas(ahora));
   }
   /** Qué significa lo que se ve en el mapa y de qué hora es. */
   function leyendas(ahora) {
     const x = t();
-    const vencido = horaMs === null && lista && escena?.estado().datosVisibles === false;
     return [
-      vencido && p('caption-5', x.datosOcultos),
       hayLluvia && p('caption-5', horaMs === null ? x.leyendaLluvia : x.leyendaModelo),
       horaMs === null && hayMedida && p('caption-5', x.leyendaPuntos),
       capas.metro && p('caption-5', x.leyendaMetro, horarioEspecial(horaMs ?? ahora) && ` ${x.metroEspecial}`),
@@ -288,6 +290,7 @@ export function crearPortada(pagina) {
     horaMs = null;
     html.dataset.simulada = 'si';
     abrirControles(false);
+    abrirGuia(false);
     escena.hora(null);
     escena.poner({ horaMs: Date.now(), punto: null, estaciones: [], modelo: null, nubes: null, rayos: [], simulada: true });
     escena.verValle();
@@ -296,6 +299,7 @@ export function crearPortada(pagina) {
     scrollTo({ top: 0 });
     $('salir-simulada').focus({ preventScroll: true });
     medir();
+    alDiaHistorial();
   }
   function pintarSimulada(minuto, corre) {
     const m = String(Math.floor(minuto));
@@ -312,115 +316,183 @@ export function crearPortada(pagina) {
     alimentar(true);
     irAlPunto();
     medir();
-    $('ver-simulada').focus({ preventScroll: true });
+    alDiaHistorial();
+    $('m-capas').focus({ preventScroll: true });
   }
 
-  // ---------- explorar: el mapa a pantalla completa, con todos los dedos para él
-  function abrirExplorar(nueva = true) {
-    if (explorando || modo !== '3d' || simulada) return;
-    explorando = true;
-    bajada = scrollY;
-    if (nueva) {
-      // El gesto atrás del teléfono cierra el mapa: para eso hay una entrada más en el historial, con la misma dirección.
-      history.scrollRestoration = 'manual';
-      history.replaceState({ ...history.state, explorar: false }, '');
-      history.pushState({ explorar: true }, '');
-    }
-    abrirControles(false);
-    html.dataset.explorar = 'si';
-    escena?.gestos('completo');
-    plegar(true);
-    pintarMandos();
-    medir();
-    $('salir-explorar').focus({ preventScroll: true });
+  // ---------- la aplicación del celular: el mapa a pantalla completa y la respuesta en la hoja
+  const consulta = matchMedia(APP);
+  const hoja = crearHoja({
+    hoja: $('hoja'), manija: $('manija'), cuerpo: $('hoja-cuerpo'), quieto: () => quieto.matches,
+    medir: () => {
+      const arriba = $('hoja').getBoundingClientRect().top;
+      const hasta = (q) => q.getBoundingClientRect().bottom - arriba + $('hoja-cuerpo').scrollTop;
+      const abajo = parseFloat(getComputedStyle($('hoja-cuerpo')).paddingBottom) || 0;
+      return { alto: $('hoja').offsetHeight, titulo: hasta($('titular')) + 10 + abajo, contenido: hasta($('panel-respuesta')) + abajo };
+    },
+    // Los símbolos suben con la hoja hasta la mitad; de ahí en adelante ella los tapa.
+    alMover: (visto, alturas) => html.style.setProperty('--hoja', `${Math.min(visto, alturas.media).toFixed(1)}px`),
+    alCambiar: () => { nombrarManija(); alDiaHistorial(); },
+    alAsentar: (parada) => {
+      medir();
+      const { punto } = pagina.estado();
+      // La hoja no se come el punto que se estaba mirando.
+      if (parada === 'media' && punto && lista && Date.now() - manejadoMs > 600 && escena?.seVe(punto.lat, punto.lon)) escena.asomar(punto.lat, punto.lon);
+    },
+  });
+  function nombrarManija() {
+    const { parada } = hoja;
+    $('manija').setAttribute('aria-label', t().manija[parada]);
+    $('manija').setAttribute('aria-expanded', String(parada !== 'asomada'));
   }
-  /** luego: lo que sigue cuando la página ya está de vuelta. */
-  function salirExplorar(luego = null) {
-    if (!explorando) { luego?.(); return; }
-    explorando = false;
-    abrirControles(false);
-    delete html.dataset.explorar;
-    escena?.gestos('pagina');
+  const modoGestos = () => (!app ? 'pagina' : (window.visualViewport?.scale ?? 1) > 1.02 ? 'libre' : 'completo');
+  const lugares = new Map(); // de dónde salió cada parte, para devolverla
+  function llevar(id, a) {
+    const q = $(id);
+    if (!lugares.has(id)) { const marca = document.createComment(id); q.before(marca); lugares.set(id, marca); }
+    if (q.parentNode !== a) a.append(q);
+  }
+  const devolver = (id) => { const m = lugares.get(id); if (m && m.nextSibling !== $(id)) m.after($(id)); };
+  /** Pone cada parte donde va en esta pantalla. La página de lectura es el orden original del documento. */
+  function acomodar() {
+    const en3d = modo === '3d';
+    const v = en3d && consulta.matches;
+    if (en3d) { llevar('ubicacion', $('mandos')); $('mandos').prepend($('ubicacion')); } else devolver('ubicacion');
+    $('ubicacion').classList.toggle('redondo', en3d);
+    if (v) {
+      for (const id of ['panel-respuesta', 'contenido', 'pie-pagina']) llevar(id, $('hoja-cuerpo'));
+      if (!lugares.has('tiempo')) llevar('tiempo', $('hero'));
+      $('titular').after($('tiempo'));
+      llevar('ajustes', $('controles-ajustes'));
+    } else for (const id of ['ajustes', 'tiempo', 'pie-pagina', 'contenido', 'panel-respuesta']) devolver(id);
+    if (v) html.dataset.app = 'si'; else delete html.dataset.app;
+    if (app === v) return;
+    app = v;
+    hoja.activar(v);
+    if (!v) html.style.removeProperty('--hoja');
+    nombrarManija();
+    escena?.gestos(modoGestos());
+    if (v) scrollTo({ top: 0, behavior: 'instant' }); else abrirGuia(false);
+    medidas = null;
     medir();
-    scrollTo({ top: bajada, behavior: 'instant' });
-    $('explorar').focus({ preventScroll: true });
-    if (history.state?.explorar === true) { volviendo = true; alVolver = luego; history.back(); } else luego?.();
+    alDiaHistorial();
+  }
+
+  // El gesto atrás del teléfono baja lo que esté abierto. Hay una sola entrada de más en el historial, y solo mientras algo lo está.
+  const elevada = () => app && (hoja.parada !== 'asomada' || !$('controles').hidden || simulada);
+  function alDiaHistorial() {
+    if (volviendo) return;
+    const hay = history.state?.hoja === true;
+    if (elevada() && !hay) {
+      history.replaceState({ ...history.state, hoja: false }, '');
+      history.pushState({ hoja: true }, '');
+    } else if (!elevada() && hay) { volviendo = true; history.back(); }
   }
   function alMoverHistorial(ev) {
-    const va = ev.state?.explorar;
-    if (typeof va !== 'boolean') return; // no es nuestra: la persona abrió otro enlace en esta pestaña
+    const va = ev.state?.hoja;
+    if (typeof va !== 'boolean') { volviendo = false; return; } // no es nuestra: la persona abrió otro enlace en esta pestaña
     pagina.reponerURL();
-    if (va) abrirExplorar(false); else salirExplorar();
-    if (!va && volviendo) { alVolver?.(); alVolver = null; }
+    const propio = volviendo;
     volviendo = false;
-    if (!va) setTimeout(() => { history.scrollRestoration = 'auto'; }, 100);
+    if (!propio && app) {
+      if (va) hoja.ir('media');
+      else if (!$('controles').hidden) cerrarControles();
+      else if (simulada) salirDeSimulada();
+      else hoja.ir('asomada');
+    }
+    alDiaHistorial();
   }
-  function plegar(v) {
-    $('panel-respuesta').toggleAttribute('data-plegada', v);
-    $('plegar').setAttribute('aria-expanded', String(!v));
-    $('plegar-texto').textContent = v ? t().desplegar : t().plegar;
-    const { punto } = pagina.estado();
-    const seVeia = explorando && !v && punto && escena?.seVe(punto.lat, punto.lon);
-    medir();
-    // La tarjeta abierta no se come el punto que se estaba mirando.
-    if (seVeia) setTimeout(() => { if (explorando && !$('panel-respuesta').hasAttribute('data-plegada')) escena?.asomar(punto.lat, punto.lon); }, 350);
-  }
-  function pintarMandos() {
-    $('credito-metro').hidden = !capas.metro;
-    $('m-cuadra').hidden = !pagina.estado().punto;
-    $('aguja').style.transform = `rotate(${(-rumbo).toFixed(1)}deg)`;
-    $('m-norte-texto').textContent = t().norte(Math.round((((rumbo % 360) + 360) % 360) / 45) % 8);
-  }
-  function pintarNorte(grados) {
-    rumbo = grados;
-    if (!explorando) return;
-    pintarMandos();
-  }
-  // Safari agranda la página con dos dedos aunque la página diga que no: aquí el gesto es del mapa. La tarjeta y las capas sí se deslizan.
-  const delMapa = (ev) => { if (explorando && ev.cancelable && (ev.type !== 'touchmove' || ev.touches.length > 1 || !ev.target.closest?.('.panel, .sugerencias'))) ev.preventDefault(); };
 
-  // ---------- controles, para quien no puede o no quiere usar gestos
-  function abrirControles(v) {
-    $('controles').hidden = !v;
-    for (const id of ['abrir-controles', 'm-capas']) $(id).setAttribute('aria-expanded', String(v));
-    // En el celular el panel sale abajo: se sube al mapa para ver qué cambia.
-    if (v && !explorando && !ancha.matches && $('ventana').getBoundingClientRect().top < 0) scrollTo({ top: 0 });
+  // ---------- los símbolos del mapa
+  function pintarMandos() {
+    const x = t();
+    const { punto } = pagina.estado();
+    const giro = (((mirada.giro % 360) + 540) % 360) - 180;
+    // Desde arriba o mirando el cielo, el botón vuelve a la vista de siempre
+    const plana = mirada.incl > DESDE_ARRIBA || mirada.incl < 0;
+    // El mismo botón: si el punto quedó lejos o fuera del cuadro, vuelve a él; si ya se ve, baja a la cuadra.
+    const cuadra = Boolean(punto && lista && mirada.dist > 2 * CUADRA_KM && escena?.seVe(punto.lat, punto.lon));
+    const rumbo = Math.round((giro + 360) / 45) % 8;
+    const nueva = [pagina.idioma(), Math.round(giro), plana, Boolean(punto), cuadra, capas.metro].join();
+    if (nueva === mandos) return;
+    mandos = nueva;
+    $('credito-metro').hidden = !capas.metro;
+    $('m-norte').hidden = Math.abs(giro) < GIRADO;
+    $('aguja').style.transform = `rotate(${(-giro).toFixed(1)}deg)`;
+    $('m-norte').setAttribute('aria-label', x.norte(rumbo));
+    $('m-punto').hidden = !punto;
+    ponerSimbolo('m-punto', cuadra ? 'cuadra' : 'map-pin', cuadra ? x.verCuadra : x.volverPunto);
+    ponerSimbolo('m-vista', plana ? 'cubo' : 'plano', plana ? x.ver3d : x.verArriba);
+  }
+  function ponerSimbolo(id, icono, nombre) {
+    $(id).dataset.accion = icono;
+    $(id).firstElementChild.dataset.icono = icono;
+    $(id).setAttribute('aria-label', nombre);
+  }
+  function alPunto() {
+    const { punto } = pagina.estado();
+    if (!punto || !escena) return;
+    if ($('m-punto').dataset.accion === 'cuadra') escena.irA(punto.lat, punto.lon, CUADRA_KM); else volarAlPunto(punto);
+  }
+  // Safari agranda la página con dos dedos aunque la página diga que no: sobre el mapa el gesto es del mapa. La hoja y el panel sí se dejan.
+  const delMapa = (ev) => { if (app && ev.cancelable && modoGestos() !== 'libre' && ev.target.closest?.('.portada') && !ev.target.closest('.panel, .sugerencias')) ev.preventDefault(); };
+
+  // ---------- la guía: qué hace cada símbolo. Sale sola la primera vez y se abre de nuevo desde el panel
+  function abrirGuia(v) {
+    if (v === !$('guia').hidden) return;
+    $('guia').hidden = !v;
+    guiaPuesta = v;
+    if (v) { abrirControles(false); pintarGuia(); if (app) hoja.ir('asomada'); } else recordarGuia();
     medir();
+  }
+  function pintarGuia() {
+    const x = t();
+    const dedo = matchMedia('(pointer: coarse)').matches;
+    const fila = ([icono, texto]) => h('li', { clase: 'guia-fila' }, h('span', { clase: 'icono', 'data-icono': icono, 'aria-hidden': 'true' }), h('span', { clase: 'body-5' }, texto));
+    pintar($('guia'), h('h2', { id: 't-guia', clase: 'title-3' }, x.guiaTitulo), h('ul', { clase: 'guia-lista' }, [...x.guiaSimbolos, ...(dedo ? x.guiaDedos : x.guiaRaton)].map(fila)),
+      h('button', { type: 'button', id: 'cerrar-guia', clase: 'boton boton-primario button-sm', onclick: () => { abrirGuia(false); $('m-capas').focus({ preventScroll: true }); } }, x.guiaCerrar));
+  }
+
+  // ---------- el panel: capas, vistas, ajustes y, para quien no puede o no quiere usar gestos, mover el mapa con botones
+  function abrirControles(v) {
+    if (v) { abrirGuia(false); pintarControles(); }
+    $('controles').hidden = !v;
+    $('m-capas').setAttribute('aria-expanded', String(v));
+    if (v && app) $('cerrar-controles').focus({ preventScroll: true });
+    medir();
+    alDiaHistorial();
   }
   function cerrarControles() {
     abrirControles(false);
-    $(explorando ? 'm-capas' : 'abrir-controles').focus({ preventScroll: true });
+    $('m-capas').focus({ preventScroll: true });
   }
   function pintarControles() {
     const x = t();
-    const { punto } = pagina.estado();
-    const boton = (id, rot, f, apagado) => h('button', { type: 'button', id, clase: 'boton boton-secundario button-sm', disabled: apagado, onclick: f }, rot);
-    const cielo = (cual) => () => { $('controles-aviso').textContent = escena?.verCielo(cual) ? '' : t().bajoHorizonte[cual]; };
-    const grupo = (rot, ...b) => h('div', { clase: 'parte-texto', role: 'group', 'aria-label': rot }, h('p', { clase: 'title-4' }, rot), h('div', { clase: 'acciones' }, b));
-    const mostrar = grupo(x.mostrar, Object.keys(capas).filter((k) => k !== 'rayos' || simulada || pagina.hayRayos()).map((k) => h('button', { type: 'button', id: `capa-${k}`, clase: 'opcion button-sm', 'aria-pressed': String(capas[k]), onclick: () => { capas[k] = !capas[k]; escena?.capa(k, capas[k]); pintarControles(); pintarTiempo(); pintarMandos(); medir(); } }, x.capas[k])));
-    if (explorando) {
-      pintar($('controles'),
-        h('div', { clase: 'controles-cabeza' }, h('p', { clase: 'title-3' }, x.capasBoton), boton('cerrar-controles', x.cerrarControles, cerrarControles)),
-        mostrar, h('div', { clase: 'cielo-texto' }, leyendas(Date.now())), p('caption-2 apoyo', matchMedia('(pointer: coarse)').matches ? x.gestosExplorar : x.gestosRaton));
-      return;
-    }
-    pintar($('controles'),
-      // En el celular el panel puede tapar el botón que lo abrió: lleva su propio cierre, siempre a la vista.
-      h('div', { clase: 'controles-cabeza' }, h('p', { clase: 'title-3' }, x.controles), boton('cerrar-controles', x.cerrarControles, cerrarControles)),
-      grupo(x.desplazar,
-        boton('c-ir-izq', x.irIzq, () => escena?.desplazar(-1, 0)), boton('c-ir-der', x.irDer, () => escena?.desplazar(1, 0)),
-        boton('c-ir-ade', x.irAdelante, () => escena?.desplazar(0, 1)), boton('c-ir-atr', x.irAtras, () => escena?.desplazar(0, -1))),
-      grupo(x.mover,
-        boton('c-acercar', x.acercar, () => escena?.acercar(1.5)), boton('c-alejar', x.alejar, () => escena?.acercar(1 / 1.5)),
-        boton('c-izq', x.girarIzq, () => escena?.girar(-20)), boton('c-der', x.girarDer, () => escena?.girar(20)),
-        boton('c-arriba', x.mirarArriba, () => escena?.inclinar(-8)), boton('c-abajo', x.mirarAbajo, () => escena?.inclinar(8))),
-      mostrar,
+    const ficha = (id, icono, nombre, f, mas = {}) => h('button', { type: 'button', id, clase: 'ficha caption-2', onclick: f, ...mas }, h('span', { clase: 'icono', 'data-icono': icono, 'aria-hidden': 'true' }), h('span', null, nombre));
+    const boton = (id, rot, f) => h('button', { type: 'button', id, clase: 'boton boton-secundario button-sm', onclick: f }, rot);
+    const cielo = (cual) => () => {
+      const va = escena?.verCielo(cual);
+      $('controles-aviso').textContent = va ? '' : t().bajoHorizonte[cual];
+      if (va && app) cerrarControles(); // en el celular el panel taparía lo que se pidió ver
+    };
+    const grupo = (rot, ...b) => h('div', { clase: 'fichas', role: 'group', 'aria-label': rot }, b);
+    const alternar = (k) => () => { capas[k] = !capas[k]; escena?.capa(k, capas[k]); pintarControles(); pintarTiempo(); pintarMandos(); medir(); };
+    pintar($('controles-cuerpo'),
+      grupo(x.mostrar, Object.keys(capas).filter((k) => k !== 'rayos' || simulada || pagina.hayRayos()).map((k) => ficha(`capa-${k}`, ICONOS_CAPA[k], x.capas[k], alternar(k), { 'aria-pressed': String(capas[k]) }))),
       grupo(x.irA,
-        boton('c-valle', x.vistaTodo, () => escena?.verValle()), !simulada && punto && boton('c-punto', x.miPunto, () => volarAlPunto(punto)),
-        boton('c-sol', x.sol, cielo('sol')), boton('c-luna', x.luna, cielo('luna'))),
+        ficha('c-valle', 'valle', x.vistaTodo, () => escena?.verValle()),
+        ficha('c-sol', 'sun', x.verSol, cielo('sol')), ficha('c-luna', 'moon', x.verLuna, cielo('luna')),
+        !simulada && ficha('ver-simulada', 'cloud-rain', x.verSimulada, verSimulada, { disabled: !lista })),
       h('p', { clase: 'caption-2', id: 'controles-aviso', role: 'status' }),
-      p('caption-2 apoyo', matchMedia('(pointer: coarse)').matches ? x.gestosDedo : x.gestosRaton),
-      !simulada && h('div', { clase: 'acciones' }, boton('usar-plano', x.usarPlano, () => { pagina.ponerURL('mapa', 'plano'); abrirControles(false); aPlano('elegido'); $('t-mapa').scrollIntoView({ block: 'nearest' }); })));
+      h('div', { clase: 'acciones' },
+        h('button', { type: 'button', id: 'con-botones', clase: 'boton boton-terciario button-sm', 'aria-expanded': String(conBotones), onclick: () => { conBotones = !conBotones; pintarControles(); medir(); } }, x.conBotones),
+        !simulada && h('button', { type: 'button', id: 'usar-plano', clase: 'boton boton-terciario button-sm', onclick: () => { pagina.ponerURL('mapa', 'plano'); aPlano('elegido'); $('t-mapa').scrollIntoView({ block: 'nearest' }); } }, x.usarPlano)),
+      conBotones && h('div', { clase: 'acciones', role: 'group', 'aria-label': x.mover },
+        boton('c-acercar', x.acercar, () => escena?.acercar(2)), boton('c-alejar', x.alejar, () => escena?.acercar(1 / 2)),
+        boton('c-izq', x.girarIzq, () => escena?.girar(-20)), boton('c-der', x.girarDer, () => escena?.girar(20)),
+        boton('c-arriba', x.mirarArriba, () => escena?.inclinar(-8)), boton('c-abajo', x.mirarAbajo, () => escena?.inclinar(8)),
+        boton('c-ir-izq', x.irIzq, () => escena?.desplazar(-1, 0)), boton('c-ir-der', x.irDer, () => escena?.desplazar(1, 0)),
+        boton('c-ir-ade', x.irAdelante, () => escena?.desplazar(0, 1)), boton('c-ir-atr', x.irAtras, () => escena?.desplazar(0, -1))));
   }
 
   function pintarPlano() {
@@ -431,53 +503,61 @@ export function crearPortada(pagina) {
 
   function textos() {
     escena?.idioma(pagina.idioma());
+    for (const q of document.querySelectorAll('[data-nombre]')) q.setAttribute('aria-label', t()[q.dataset.nombre]);
+    if (!$('ubicacion').disabled) $('ubicacion').setAttribute('aria-label', t().ubicacion);
     $('hora').setAttribute('aria-label', t().tiempoRotulo);
     $('tiempo').setAttribute('aria-label', t().tiempoRotulo);
-    $('abrir-controles').textContent = t().controles;
     $('sim-minuto').setAttribute('aria-label', t().simRotulo);
-    $('mandos').setAttribute('aria-label', t().mover);
-    plegar($('panel-respuesta').hasAttribute('data-plegada'));
+    $('mandos').setAttribute('aria-label', t().mandosRotulo);
+    nombrarManija();
     pintarMandos();
+    if (guiaPuesta) pintarGuia();
+    if (!$('controles').hidden) pintarControles();
     if (simulada && escena) { const s = escena.simular(); pintarSimulada(s.minuto, s.corre); }
   }
 
-  // En pantallas angostas la barra va pegada al mapa y lo demás (leyenda, nubes y rayos) baja debajo de la respuesta.
-  const ancha = matchMedia('(min-width: 1080px)');
-  const acomodar = () => $(ancha.matches ? 'tiempo' : 'cielo').append($('cielo-texto'));
-
   // ---------- arranque
   mostrarModo();
-  acomodar();
-  ancha.addEventListener('change', acomodar);
+  conectarNombres();
+  consulta.addEventListener('change', acomodar);
   $('hora').addEventListener('input', (ev) => moverHora(Number(ev.target.value)));
   $('volver-ahora').addEventListener('click', () => { volverAhora(); $('hora').focus({ preventScroll: true }); });
-  $('ver-simulada').addEventListener('click', verSimulada);
+  $('otra-hora').addEventListener('click', () => { volverAhora(); $('m-capas').focus({ preventScroll: true }); });
+  $('tiempo-info').addEventListener('click', () => { const v = $('cielo-texto').hidden; $('cielo-texto').hidden = !v; $('tiempo-info').setAttribute('aria-expanded', String(v)); medir(); hoja.medir(); });
   $('sim-correr').addEventListener('click', () => escena?.simular({ correr: !escena.simular().corre }));
   $('sim-minuto').addEventListener('input', (ev) => escena?.simular({ minuto: Number(ev.target.value), correr: false }));
   $('salir-simulada').addEventListener('click', salirDeSimulada);
-  $('abrir-controles').addEventListener('click', () => { pintarControles(); abrirControles($('controles').hidden); });
-  $('explorar').addEventListener('click', () => abrirExplorar());
-  $('salir-explorar').addEventListener('click', () => salirExplorar());
-  $('plegar').addEventListener('click', () => plegar(!$('panel-respuesta').hasAttribute('data-plegada')));
-  $('m-acercar').addEventListener('click', () => escena?.acercarAlCentro(1.7));
-  $('m-alejar').addEventListener('click', () => escena?.acercarAlCentro(1 / 1.7));
+  $('m-acercar').addEventListener('click', () => escena?.acercarAlCentro(2));
+  $('m-alejar').addEventListener('click', () => escena?.acercarAlCentro(1 / 2));
   $('m-norte').addEventListener('click', () => escena?.verNorte());
-  $('m-valle').addEventListener('click', () => escena?.verValle());
-  $('m-cuadra').addEventListener('click', () => { const { punto } = pagina.estado(); if (punto) escena?.irA(punto.lat, punto.lon); });
-  $('m-capas').addEventListener('click', () => { pintarControles(); abrirControles($('controles').hidden); });
+  $('m-punto').addEventListener('click', alPunto);
+  $('m-vista').addEventListener('click', () => escena?.desdeArriba($('m-vista').dataset.accion === 'plano'));
+  $('m-capas').addEventListener('click', () => { if ($('controles').hidden) abrirControles(true); else cerrarControles(); });
+  $('cerrar-controles').addEventListener('click', cerrarControles);
+  $('abrir-guia').addEventListener('click', () => { abrirGuia(true); $('cerrar-guia').focus({ preventScroll: true }); });
+  // La guía se quita con un toque en cualquier parte.
+  // Quien ya está buscando no necesita la guía encima
+  $('buscar').addEventListener('focusin', () => { if (guiaPuesta) abrirGuia(false); });
+  $('buscar').addEventListener('submit', () => { if (guiaPuesta) abrirGuia(false); }, true);
+  document.addEventListener('pointerdown', (ev) => { if (guiaPuesta && !ev.target.closest?.('#cerrar-guia, #abrir-guia')) abrirGuia(false); }, { passive: true });
   addEventListener('popstate', alMoverHistorial);
   for (const tipo of ['touchmove', 'gesturestart', 'gesturechange']) document.addEventListener(tipo, delMapa, { passive: false });
   document.addEventListener('keydown', (ev) => {
     if (ev.key !== 'Escape') return;
-    if (!$('controles').hidden) cerrarControles(); else if (explorando) salirExplorar(); else if (simulada) salirDeSimulada();
+    if (guiaPuesta) abrirGuia(false); else if (!$('controles').hidden) cerrarControles(); else if (simulada) salirDeSimulada(); else if (app) hoja.ir('asomada');
   });
   // La rueda acerca el mapa. Si la página ya venía bajando y el mapa pasa bajo el cursor, el giro sigue siendo de la página.
   let bajandoMs = 0;
   addEventListener('scroll', () => { bajandoMs = Date.now(); }, { passive: true });
-  $('escena').addEventListener('wheel', (ev) => { if (!explorando && !ev.ctrlKey && !ev.metaKey && Date.now() - bajandoMs < 250) ev.stopPropagation(); }, { capture: true, passive: true });
+  $('escena').addEventListener('wheel', (ev) => { if (!app && !ev.ctrlKey && !ev.metaKey && Date.now() - bajandoMs < 250) ev.stopPropagation(); }, { capture: true, passive: true });
   quieto.addEventListener('change', () => { if (escena) { if (simulada) salirDeSimulada(); soltarEscena(); puntoVisto = undefined; traerEscena(); } });
-  const ojo = new ResizeObserver(medir);
-  for (const s of ['#cabeza', '#portada', '#buscar', '#panel-respuesta', '#tiempo', '#simulacion', '#ventana', '#mandos', '#viajes', '#credito-mapa']) ojo.observe(document.querySelector(s));
+  const ojo = new ResizeObserver(() => { medir(); hoja.medir(); });
+  for (const s of ['#cabeza', '#portada', '#buscar', '#panel-respuesta', '#titular', '#tiempo', '#simulacion', '#ventana', '#mandos', '#otra-hora', '#credito-mapa', '#controles', '#guia', '#hoja']) ojo.observe(document.querySelector(s));
+  window.visualViewport?.addEventListener('resize', () => {
+    escena?.gestos(modoGestos());
+    // Con el teclado abierto la lista del buscador termina encima de él; dvh no se entera.
+    html.style.setProperty('--a-la-vista', `${Math.floor(window.visualViewport.height * window.visualViewport.scale)}px`);
+  });
 
   return {
     es3D: () => modo === '3d',
@@ -486,16 +566,16 @@ export function crearPortada(pagina) {
     /** rayos.json tal como llegó, o undefined. Qué se puede decir de él lo decide datos-mapa.js. */
     rayos: () => C.rayos.datos,
     textos,
-    explorando: () => explorando,
-    salirExplorar,
-    /** Al recargar con el mapa a pantalla completa, sigue ahí. */
-    retomar() { if (history.state?.explorar === true) { if (modo === '3d') abrirExplorar(false); else history.replaceState({ explorar: false }, ''); } },
+    /** true si la respuesta está en la hoja, siempre a la vista. */
+    explorando: () => app,
+    /** Abre la hoja entera y sigue con lo que se pidió. En la página de lectura no hay nada que abrir. */
+    salirExplorar(luego) { if (app) hoja.ir('completa', { salto: true }); luego?.(); },
+    /** Al recargar con la hoja arriba, sigue arriba. */
+    retomar() { if (history.state?.hoja === true) { if (app) hoja.ir('media', { salto: true }); else history.replaceState({ ...history.state, hoja: false }, ''); } },
     /** Se llama en cada pintado de la página. */
     pintar() {
       pintarPlano();
       if (modo !== '3d') return;
-      $('ver-simulada').disabled = !lista;
-      $('explorar').disabled = !lista;
       pintarMandos();
       if (!$('controles').hidden) pintarControles();
       traerEscena();
