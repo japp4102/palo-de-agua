@@ -3,12 +3,14 @@
 Fuentes (no van en el repositorio): `_fuentes-osm/` (calles.json, limites.json, edificios-*.json, bajados de la API
 Overpass el 22-dic-2026; `descarga.log` guarda la dirección del servicio pero no la consulta), con sus carpetas `agua/`,
 `metro/` y `occidente/`; `_fuentes-catastro/` (forma y pisos, portalidem.metropol.gov.co, CC BY 4.0); `_fuentes-microsoft/`
-(huellas, ODbL); `_fuentes-metro/gtfs-2025.zip` (datos abiertos del Metro) y `_fuentes-relieve/` (Terrain Tiles). Por defecto se buscan en la carpeta que contiene al repositorio.
+(huellas, ODbL); `_fuentes-metro/gtfs-2025.zip` (datos abiertos del Metro) y `_fuentes-relieve/` (Terrain Tiles);
+`_fuentes-worldcover/` (cobertura del suelo ESA WorldCover 2021 v200, CC BY 4.0: solo el recorte, menos de 9 MB). Por defecto se buscan en la carpeta que contiene al repositorio.
 
 ```
 python geo/escena_datos.py [carpeta]   # relieve.png, calles.png, vias/, edificios/  (numpy, scipy y Pillow; unos 3 minutos)
 python geo/metro_datos.py [carpeta]    # metro.json: líneas, estaciones y salidas programadas
-python geo/adornos.py [carpeta]       # verde.png y texturas.jpg
+python geo/worldcover.py [carpeta]     # baja de ESA WorldCover solo los bloques de la zona (tope de 15 MB) y arma el recorte
+python geo/adornos.py [carpeta]        # verde.png, verde_valle.png, canchas.bin y texturas.jpg
 python geo/relieve_ligero.py           # relieve_ligero.png y calles_ligera.png, para la primera imagen
 node geo/centro.mjs                    # edificios/centro.bin, los de mayor volumen, a partir de los cuadros
 node geo/indice.mjs [carpeta]          # calles.idx.json y limites.json
@@ -18,6 +20,20 @@ node --test pruebas/direcciones.test.mjs
 ```
 
 Los datos derivados de OpenStreetMap se publican con ODbL: © OpenStreetMap contributors.
+Los de ESA WorldCover piden este crédito: © ESA WorldCover project 2021 / Contains modified Copernicus Sentinel data (2021)
+processed by ESA WorldCover consortium. Licencia CC BY 4.0, https://doi.org/10.5281/zenodo.7254221.
+
+## De dónde salen los árboles
+
+`verde.png` cubre toda la caja, con un punto cada 74 m; `verde_valle.png` cubre el Valle de Aburrá, con uno cada 18,5 m. Las dos
+traen cuatro grados: 0 nada (agua, canchas, calles, construido), 85 pasto o arbusto, 170 árboles sueltos o urbanos y 255 bosque
+cerrado. Salen de contar los cuadros de 10 m de WorldCover alrededor de cada punto y de sumar los parques y bosques de
+OpenStreetMap. Al sur de la latitud 6,00 solo hay OpenStreetMap, porque el recorte de WorldCover llega hasta ahí.
+`canchas.bin` trae las canchas de OpenStreetMap y la franja de pista de los dos aeropuertos (trazada a ojo sobre WorldCover) con el mismo registro de los edificios, para que ahí no nazcan árboles.
+
+La posición de cada árbol es aproximada y sale de esa cobertura satelital de 2021: `docs/escena/siembra.js` los siembra en sitios
+fijos donde el grado lo permite, y quita los que caen en un techo, una calzada, la vía del metro, una cancha o el agua. La
+especie y el tamaño no son datos. Al lado de las calles pone unos pocos aunque el satélite solo vea construcción.
 
 ## Cómo se ubica una dirección
 

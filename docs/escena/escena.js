@@ -193,7 +193,7 @@ export function crearEscena(lienzo, opciones = {}) {
     }
     sucio = false;
     // Con la escena quieta solo se vuelve a pintar si algo cambia o faltan edificios por llegar.
-    if (!quieto || casas.pendientes || vias.pendientes || metro.pendientes) { if (quieto) sucio = true; animacion = requestAnimationFrame(cuadro); }
+    if (!quieto || casas.pendientes || vias.pendientes || metro.pendientes || dibujo.arboles.pendientes) { if (quieto) sucio = true; animacion = requestAnimationFrame(cuadro); }
   }
 
   function pintar(dt) {
@@ -206,7 +206,7 @@ export function crearEscena(lienzo, opciones = {}) {
       if (capas.rayos) tormenta.rayos.slice(-3).forEach((r, i) => rayos.set([r.x, r.z, 0, brillo(reloj - r.t) * 0.9], i * 4));
     }
     dibujo.cuadro({
-      w: lienzo.width, h: lienzo.height, t: quieto ? 40 : reloj, vista, cielo, luz: luzDe(cielo), nivel: nivel(), capas, velo, rayos, dist,
+      w: lienzo.width, h: lienzo.height, t: quieto ? 40 : reloj, quieto, vista, cielo, luz: luzDe(cielo), nivel: nivel(), capas, velo, rayos, dist,
       ...resumen, vias, metro: capas.metro ? metro.cuadro({ ms: horaCielo(), dist, foco: vista.foco, ojo: vista.ojo }) : null, casas: capas.edificios ? casas.elegir({ dist, conCentro: conDetalle, ojo: vista.ojo, foco: vista.foco, ve: visor(vista.M), nivel: nivel(), t: () => reloj, quieto }) : [],
     });
     const z = libre();
@@ -389,6 +389,7 @@ export function crearEscena(lienzo, opciones = {}) {
       casas = crearEdificios(g, base, fin.signal);
       vias = crearVias(g, base, fin.signal);
       metro = crearCapaMetro(g, base, fin.signal, terreno);
+      dibujo.sembrar(casas, base, fin.signal);
       dibujo.vapor();
       medir(); // primero el cielo, mientras llega el relieve
     } catch (e) { console.error('escena:', e.message); fallar('sombreadores'); return; }
@@ -418,11 +419,13 @@ export function crearEscena(lienzo, opciones = {}) {
       if (vivo()) { dibujo.relieve(r); medir(); }
       r.close();
     } catch { /* queda el ligero */ }
+    const afinar = (archivo, usar) => leerImagen(`${base}${archivo}`, fin.signal).then((x) => { if (vivo()) { usar(x); tocarCuadro(); } x.close(); }).catch(() => {});
+    // El verde va en todas las calidades: sin él las laderas y los barrios quedan pelados.
+    afinar('verde.png', (x) => dibujo.verde(x));
+    afinar('verde_valle.png', (x) => dibujo.verde(x, 'valle'));
     // Lo que sigue solo afina la vista. En la calidad liviana, la de un celular sencillo, ni se pide.
     if (!vivo() || gobernador.nivel === 'liviana') return;
-    const afinar = (archivo, usar) => leerImagen(`${base}${archivo}`, fin.signal).then((x) => { if (vivo()) { usar(x); tocarCuadro(); } x.close(); }).catch(() => {});
     if (gobernador.nivel === 'alta') afinar('calles.png', (x) => dibujo.calles(x));
-    afinar('verde.png', (x) => dibujo.verde(x));
     afinar('texturas.jpg', (x) => dibujo.fotos(x));
   })();
 

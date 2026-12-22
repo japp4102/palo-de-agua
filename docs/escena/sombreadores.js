@@ -1,6 +1,7 @@
 // Sombreadores GLSL. Todos leen la lluvia y las nubes de la misma textura (campo.js): sin dato no hay dibujo.
 import { RELIEVE } from './geo.js';
 import { REGION } from './campo.js';
+import { CAJA_VALLE } from './siembra.js';
 
 const f = (v) => v.toFixed(4);
 export const NUBE = Object.freeze({ base: 7.4, alto: 3.4 }); // altura ilustrativa: el satélite no la mide aquí
@@ -49,6 +50,36 @@ vec3 pintaLluvia(vec3 c,vec2 p,float luz,float fuerza){
   return mix(c,vec3(.74,.62,1.)*(.55+luz*.55),e*(.10+raya*(.34+.4*k.g))*fuerza*1.3*cerca*uCapa.y);}
 `;
 
+const ARBOL = `in vec3 a;in vec4 b;in vec4 g;in vec4 nm;uniform float uEspecie;out vec3 p;out vec3 n;out vec3 q;flat out vec3 k;out float hoja;
+void main(){
+  float h=b.w,c=cos(g.x),s=sin(g.x);vec3 r=vec3(a.x*g.y,a.y,a.z*g.y)*h;
+  // Viento: la copa se mece despacio y el pie no se mueve. Con movimiento reducido uT no avanza.
+  float m=(sin(uT*.9+b.x*37.+b.z*23.)+.5*sin(uT*1.7+b.x*91.))*h*.014*a.y*a.y*(uEspecie>2.5&&uEspecie<3.5?1.8:1.);
+  r.xz=mat2(c,-s,s,c)*r.xz;p=b.xyz+r+vec3(m,0.,m*.6);
+  n=vec3(c*nm.x+s*nm.z,nm.y,-s*nm.x+c*nm.z);q=r*1000.+g.w*70.;hoja=nm.w;k=vec3(floor(g.z),fract(g.z),g.w);
+  gl_Position=uV*vec4(p,1.);}`;
+// Paletas: ciudad, monte, guayacán amarillo, guayacán rosado y yarumo blanco.
+const PALETA = `vec3 c0=k.x<.5?mix(vec3(.095,.185,.055),vec3(.235,.320,.095),k.y):k.x<1.5?mix(vec3(.075,.165,.060),vec3(.185,.285,.090),k.y):k.x<2.5?mix(vec3(.86,.60,.05),vec3(.95,.74,.12),k.y):k.x<3.5?mix(vec3(.74,.36,.52),vec3(.88,.55,.66),k.y):vec3(.44,.52,.41);`;
+const HOJAS = (cerca) => `${COLOR}${PINTA_LLUVIA}
+in vec3 p;in vec3 n;in vec3 q;flat in vec3 k;in float hoja;out vec4 o;
+void main(){
+  vec3 v=p-uOjo;float ds=length(v),luz=clamp(hoja-1.,0.,1.),es=smoothstep(.6,.95,hoja);v/=ds;vec3 N1=normalize(n);
+  // El ruido se lee por la cara que más mira: así las hojas no se estiran.
+  vec3 a=abs(N1);vec2 w=a.y>.62?q.xz:a.x>a.z?q.zy:q.xy;float g1=N(w*.9),g2=N(w*2.3+17.);
+  ${cerca ? `float g3=N(w*4.3+11.),g4=N(w*8.9+5.),fino=1.-smoothstep(.10,.32,ds);
+  // El borde de la copa se deshilacha: hojas y huecos en vez de un contorno liso.
+  float filo=abs(dot(N1,v));if(es>.5&&filo+(g3*.5+g4*.5)*1.1<mix(.5,.68,fino))discard;
+  N1=normalize(N1+(vec3(g1+g4,g2+g3,g3+g4)-1.)*1.3*es);` : 'float g3=g1;N1=normalize(N1+(vec3(g1,g2,g1)-.5)*.8*es);'}
+  ${PALETA}
+  vec3 b=mix(vec3(.24,.19,.14),c0*(.62+.38*g1+.42*g2*g3+.2*g2),es);
+  float hueco=mix(.8,mix(.34,1.08,luz)*(.72+.5*g1),es);
+  float so=texture(tSombra,uvR(p.xz)).r,l=max(dot(N1,uLuz)*.78+.22,0.),pasa=pow(max(dot(v,uLuz),0.),6.)*.35*es;
+  vec3 c=b*(uLuzColor*(l+pasa)*so*hueco+uAmbiente*(.62+.42*N1.y)*mix(hueco,1.,.25));
+  // De noche el alumbrado de la calle alcanza la parte de abajo de la copa, solo donde hay ciudad.
+  c+=uNoche*b*vec3(1.,.62,.28)*.55*(1.-luz*.75)*smoothstep(.10,.40,texture(tFormas,uvR(p.xz)).a);
+  c=pintaLluvia(c,p.xz,.45+.40*N1.y,.34);c+=destello(p.xz,26.)*.22;
+  o=vec4(fin(neblina(c,v*ds,ds)),1.);}`;
+
 export const PROGRAMAS = {
   cielo: [PANTALLA, `${COLOR}
 in vec2 n;out vec4 o;
@@ -75,13 +106,6 @@ void main(){
   }
   o=vec4(fin(c),1.);}`],
 
-  // Huella de cada edificio en la textura de calles (rojo suave), para que los árboles no nazcan encima.
-  huella: [`in vec3 a;in vec4 b;in vec2 g;uniform vec4 uVentana;
-void main(){
-  vec2 m=vec2(${f(RELIEVE.x0)},${f(RELIEVE.z0)})+b.xy*vec2(${f(RELIEVE.ancho)},${f(RELIEVE.alto)}),d=b.zw*6.5535+.006;
-  float an=g.x*3.14159265;vec2 e=vec2(cos(an),sin(an)),q=a.xz*d;
-  gl_Position=vec4((m+e*q.x+vec2(-e.y,e.x)*q.y-uVentana.xy)/uVentana.z*2.-1.,0.,1.);}`,
-    `out vec4 o;void main(){o=vec4(.18,0.,0.,0.);}`],
   via: [`in vec2 a;in vec4 b;in float g;uniform vec4 uVentana;out vec2 q;flat out vec3 m;
 void main(){
   vec2 A=b.xy*vec2(${f(RELIEVE.ancho)},${f(RELIEVE.alto)})+vec2(${f(RELIEVE.x0)},${f(RELIEVE.z0)}),B=b.zw*vec2(${f(RELIEVE.ancho)},${f(RELIEVE.alto)})+vec2(${f(RELIEVE.x0)},${f(RELIEVE.z0)});
@@ -102,7 +126,7 @@ void main(){
 
   relieve: [`in vec2 a;out vec3 p;void main(){vec2 q=vec2(${f(RELIEVE.x0)},${f(RELIEVE.z0)})+a*vec2(${f(RELIEVE.ancho)},${f(RELIEVE.alto)});p=vec3(q.x,altura(q),q.y);gl_Position=uV*vec4(p,1.);}`,
     `${COLOR}${PINTA_LLUVIA}
-in vec3 p;out vec4 o;uniform sampler2D tFina,tAmplia;uniform vec4 uFina,uAmplia;uniform sampler2DArray tFotos;uniform float uFotos;
+in vec3 p;out vec4 o;uniform sampler2D tFina,tAmplia,tVerde,tValle,tDosel;uniform vec4 uFina,uAmplia;uniform vec3 uVerde;uniform sampler2DArray tFotos;uniform float uFotos;
 void main(){
   vec2 t=uvR(p.xz);vec4 g=texture(tFormas,t);vec3 n;n.xz=g.xy*2.-1.;n.y=sqrt(max(.02,1.-dot(n.xz,n.xz)));
   vec3 v=p-uOjo;float ds=length(v),z=p.y/1.75,cerca=1.-smoothstep(4.,16.,ds);
@@ -111,15 +135,37 @@ void main(){
   float so=texture(tSombra,t).r;
   vec2 q=p.xz+uLuz.xz*(BASE-p.y)/max(uLuz.y,.22);float cob=campo(q).b*uCapa.x;
   so*=1.-.62*smoothstep(1.-cob,1.-cob+.42,F(q*.55+vec2(uT*.012,uT*.004))*1.5-.25)*step(.01,cob);
-  float l=max(dot(n,uLuz),0.)*so;
+  float l=max(dot(n,uLuz),0.)*so,lisa=l;
   vec3 b=mix(vec3(.12,.235,.10),vec3(.26,.37,.145),mancha*.9);
   b=mix(b,vec3(.080,.165,.090),smoothstep(2.0,2.7,z+mancha*.5));
   b=mix(b,vec3(.30,.27,.19),smoothstep(.34,.66,1.-n.y)*.7);b*=.78+.44*grano;
   if(uFotos>.5&&ds<3.)b*=mix(vec3(1.),texture(tFotos,vec3(p.xz*170.,3.)).rgb/vec3(0.592,0.515,0.35),(1.-smoothstep(.6,3.,ds))*.8);
   vec2 px=vec2(.35)/vec2(textureSize(tCalles,0));
   float via=(texture(tCalles,t+px).r+texture(tCalles,t-px).r+texture(tCalles,t+vec2(px.x,-px.y)).r+texture(tCalles,t+vec2(-px.x,px.y)).r)*.25,ciudad=g.a;
-  vec3 suelo=mix(mix(vec3(.34,.32,.29),vec3(.46,.42,.37),grano),vec3(.15,.25,.11),smoothstep(.50,.64,F(p.xz*5.+20.))*.62);
-  b=mix(b,suelo,smoothstep(.05,.34,ciudad)*.88);
+  vec3 suelo=mix(vec3(.34,.32,.29),vec3(.46,.42,.37),grano*.7+mancha*.3);
+  // Verde: grados de 0 a 1 (nada, pasto, árboles sueltos, bosque). Un poco de ruido en la lectura borra la rejilla del dato.
+  vec2 mueve=vec2(grano,1.-mancha)-.5;
+  vec2 tl=(p.xz-vec2(${f(CAJA_VALLE.x0)},${f(CAJA_VALLE.z0)}))/vec2(${f(CAJA_VALLE.ancho)},${f(CAJA_VALLE.alto)});
+  float enValle=uVerde.y*smoothstep(.5,.49,max(abs(tl.x-.5),abs(tl.y-.5))),grado=mix(texture(tVerde,t+mueve*.0014).r*uVerde.x,texture(tValle,tl+mueve*.0011).r,enValle);
+  float pasto=smoothstep(.12,.30,grado),copa=smoothstep(.40,.92,grado);
+  b=mix(b,mix(vec3(.150,.245,.095),vec3(.265,.335,.140),mancha)*(.72+.56*grano),pasto*(1.-smoothstep(.34,.66,1.-n.y)*.4));
+  b=mix(b,suelo,smoothstep(.05,.34,ciudad)*.88*(1.-pasto*.88));
+  vec2 dx=dFdx(p.xz),dy=dFdy(p.xz); // fuera de la condición: así la tarjeta se salta de verdad lo que no es bosque
+  if(copa>.01){
+    // Copas vistas desde arriba, a dos escalas: cada árbol y los grupos. Donde hay árboles sueltos solo asoman las más altas.
+    vec4 d1=textureGrad(tDosel,p.xz*3.1,dx*3.1,dy*3.1),d2=textureGrad(tDosel,p.xz*.43+.37,dx*.43,dy*.43);
+    float alza=d1.b*.62+d2.b*.38,umbral=mix(.62,-.1,smoothstep(.45,.95,copa));
+    // De cerca los árboles tienen volumen: la masa pintada se apaga justo donde ya están todos (uVerde.z crece a medida que
+    // se siembran) y queda el piso del bosque, en un verde más oscuro que las copas.
+    float junto=1.-smoothstep(uVerde.z*.5,uVerde.z*.9,ds),hay=smoothstep(umbral-.06,umbral+.10,alza)*mix(1.,smoothstep(.75,1.,copa),junto);
+    vec2 cae=(d1.rg-.5)*2.4+(d2.rg-.5)*2.6;
+    vec3 nc=normalize(n+vec3(cae.x,0.,cae.y)*mix(1.,.35,junto));
+    float lc=max(dot(nc,uLuz)*.85+.15,0.)*so;
+    vec3 hoja=mix(vec3(.070,.155,.060),vec3(.190,.285,.095),d1.a*.55+d2.a*.25+mancha*.2)*mix(.45,1.25,smoothstep(.15,.95,alza));
+    hoja*=mix(vec3(1.),vec3(.78,.90,1.12),smoothstep(1.9,2.7,z)); // el monte alto es más oscuro y frío
+    hoja=mix(hoja,vec3(.080,.135,.052),junto*.6);
+    b=mix(b,hoja,hay);l=mix(l,lc,hay);
+  }
   // Calles de cerca: la ventana amplia y, encima, la fina. Donde hay detalle, la imagen general se apaga.
   vec2 ta=(p.xz-uAmplia.xy)/uAmplia.z,tf=(p.xz-uFina.xy)/uFina.z;
   float da=uAmplia.w*(1.-smoothstep(.44,.5,max(abs(ta.x-.5),abs(ta.y-.5)))),df=uFina.w*(1.-smoothstep(.44,.5,max(abs(tf.x-.5),abs(tf.y-.5))));
@@ -144,10 +190,11 @@ void main(){
     onda=smoothstep(.46,.74,onda)*(1.-smoothstep(12.,36.,ds));
   }
   b=mix(b,hondo*(.88+.34*onda),agua*.92);
+  l=mix(l,lisa,max(min(calle.r*1.6,1.),agua)); // la calzada y el agua no llevan la sombra del bosque
   float ao=mix(.55,1.,g.z);
   vec3 c=b*(uLuzColor*l+uAmbiente*(.55+.45*n.y)*ao);
   float lejos=smoothstep(3.,24.,ds);
-  c+=uNoche*(vec3(1.,.66,.31)*pow(via,mix(1.9,1.2,lejos))*mix(.20+1.1*pow(F(p.xz*46.),2.),1.5,smoothstep(3.,14.,ds))*mix(.22,1.,smoothstep(.03,.22,ciudad))+vec3(1.,.50,.19)*smoothstep(.02,.32,ciudad)*mix(.10,.46,lejos)*(.6+.8*grano));
+  c+=uNoche*(vec3(1.,.66,.31)*pow(via,mix(1.9,1.2,lejos))*mix(.20+1.1*pow(uNoche>.01?F(p.xz*46.):0.,2.),1.5,smoothstep(3.,14.,ds))*mix(.22,1.,smoothstep(.03,.22,ciudad))+vec3(1.,.50,.19)*smoothstep(.02,.32,ciudad)*mix(.10,.46,lejos)*(.6+.8*grano));
   vec3 mira=v/ds,refleja=vec3(mira.x,max(abs(mira.y),.06),mira.z);
   c=mix(c,cielo(normalize(refleja))*.85,agua*(.12+.46*pow(1.-abs(mira.y),3.)));
   c+=agua*onda*(uLuzColor*.05+uAmbiente*.05+uNoche*vec3(.03,.045,.07));
@@ -291,29 +338,34 @@ void main(){
   vec3 c=b*(uLuzColor*max(dot(n,uLuz),0.)*so+uAmbiente*(.80+.34*n.y))+luz;
   o=vec4(fin(neblina(c,v,ds)),1.);}`],
 
-  // Árboles: una rejilla que sigue a la cámara. Nacen donde OpenStreetMap marca bosque o parque y, sueltos, en el monte.
-  // Su lugar exacto no es un dato.
-  arbol: [`in vec4 a;in vec2 b;uniform vec3 uRejilla;uniform sampler2D tVerde,tFina,tAmplia;uniform vec4 uFina,uAmplia;out vec3 p;out vec3 n;out vec2 k;
-void main(){
-  vec2 c=uRejilla.xy+b*uRejilla.z,id=floor(c/uRejilla.z+.5);float r1=azar(id),r2=azar(id+17.),r3=azar(id+41.);
-  c+=(vec2(r1,r2)-.5)*uRejilla.z*.9;vec2 t=uvR(c);
-  float v=textureLod(tVerde,t,0.).r,ciudad=textureLod(tFormas,t,0.).a,agua=textureLod(tCalles,t,0.).g;
-  float quiere=v>.9?.86:v>.4?.42:.30*(1.-smoothstep(.02,.10,ciudad))*smoothstep(.40,.62,N(c*9.));
-  vec2 tf=(c-uFina.xy)/uFina.z,ta=(c-uAmplia.xy)/uAmplia.z;
-  float calle=uFina.w>.5&&max(abs(tf.x-.5),abs(tf.y-.5))<.49?textureLod(tFina,tf,0.).r:uAmplia.w>.5?textureLod(tAmplia,ta,0.).r:0.;
-  float si=step(r3,quiere)*step(agua,.12)*step(calle,.06)*step(.001,min(min(t.x,t.y),min(1.-t.x,1.-t.y)));
-  float alto=mix(.007,.015,r1)*1.3*max(1.,uRejilla.z/.018)*si,an=r2*6.2831853;
-  vec3 q=a.xyz*alto*vec3(.92,1.,.92);q.xz=mat2(cos(an),-sin(an),sin(an),cos(an))*q.xz;
-  p=vec3(c.x,altura(c),c.y)+q;n=a.w>.5?normalize(vec3(q.x,(a.y-.45)*alto,q.z)+vec3(0.,.0001,0.)):vec3(cos(an),.2,sin(an));k=vec2(a.w,r3/max(.01,quiere));
-  gl_Position=si>.5?uV*vec4(p,1.):vec4(2.,2.,2.,1.);}`,
+  // Árboles (siembra.js los elige y dice dónde). b: x y z y alto; g: giro, ancho de la copa, tinte (la parte entera es la
+  // paleta) y semilla. nm.w: 0 tronco, de 1 a 2 hoja según la luz que le llega. Su lugar exacto no es un dato.
+  arbol: [ARBOL, HOJAS(false)],
+  arbolCerca: [ARBOL, HOJAS(true)],
+  // De lejos cada árbol ocupa pocos puntos: la luz se calcula por vértice y sin dibujo de hojas.
+  arbolLejos: [ARBOL.replace('out vec3 q;', 'out vec3 q;out vec3 tono;').replace(/}$/, `${PALETA}
+  float luz=clamp(hoja-1.,0.,1.),es=step(.6,hoja),so=textureLod(tSombra,uvR(b.xz),0.).r,hueco=mix(.8,mix(.34,1.08,luz)*.86,es);
+  tono=mix(vec3(.24,.19,.14),c0*vec3(1.08,1.14,1.05),es);tono=tono*(uLuzColor*max(dot(n,uLuz)*.78+.22,0.)*so*hueco+uAmbiente*(.62+.42*n.y)*mix(hueco,1.,.25))
+    +uNoche*tono*vec3(1.,.62,.28)*.55*(1.-luz*.75)*smoothstep(.10,.40,textureLod(tFormas,uvR(b.xz),0.).a);}`),
     `${COLOR}${PINTA_LLUVIA}
-in vec3 p;in vec3 n;in vec2 k;out vec4 o;
+in vec3 p;in vec3 n;in vec3 tono;out vec4 o;
+void main(){vec3 v=p-uOjo;float ds=length(v);vec3 c=pintaLluvia(tono,p.xz,.45+.40*n.y,.34);c+=destello(p.xz,26.)*.22;o=vec4(fin(neblina(c,v,ds)),1.);}`],
+  // Sombra: el contorno de la copa llevado al suelo en la dirección de la luz.
+  arbolSombra: [`in vec2 a;in vec4 b;in vec4 g;uniform float uEspecie;out vec2 q;out float s;
 void main(){
-  vec3 v=p-uOjo;float ds=length(v);vec3 N1=normalize(n);
-  vec3 b=k.x<.5?vec3(.20,.15,.10):mix(vec3(.075,.17,.06),vec3(.19,.29,.09),fract(k.y*7.3))*(.72+.56*N(p.xz*900.+p.y*700.));
-  float so=texture(tSombra,uvR(p.xz)).r;
-  vec3 c=b*(uLuzColor*(max(dot(N1,uLuz),0.)*.8+.12)*so+uAmbiente*(.55+.5*N1.y));
-  o=vec4(fin(neblina(c,v,ds)),1.);}`],
+  float h=b.w,w=h*g.y*.47,cy=uEspecie<.5?.74:uEspecie<1.5?.62:uEspecie<2.5?.55:uEspecie<3.5?.8:.66,ry=h*(uEspecie<.5?.20:uEspecie<2.5&&uEspecie>1.5?.42:uEspecie>2.5&&uEspecie<3.5?.16:.32);
+  vec3 l=uLuz,u=normalize(cross(l,vec3(0.,1.,.001))),v=cross(u,l),c=u*a.x*w+v*a.y*sqrt(v.y*v.y*ry*ry+(1.-v.y*v.y)*w*w);
+  float y=max(0.,cy*h+c.y);vec3 p=b.xyz+vec3(c.x,0.,c.z);p.xz-=l.xz/max(l.y,.16)*y;p.y=altura(p.xz)+.006;
+  q=a;s=g.w*50.;gl_Position=uV*vec4(p,1.);}`,
+    `in vec2 q;in float s;out vec4 o;
+void main(){float r=length(q);if(r+N(q*4.+s)*.5>1.12)discard;o=vec4(.02,.03,.06,.40*clamp(uLuzColor.g,0.,1.));}`],
+  // Mancha de contacto al pie de los que no proyectan su sombra. b: x y z y radio. Cae un poco hacia el lado contrario de la luz.
+  arbolMancha: [`in vec2 a;in vec4 b;out vec2 q;
+void main(){
+  vec2 d=-uLuz.xz/max(uLuz.y,.35)*.45;vec2 e=normalize(d+1e-4);float l=min(length(d),.8);
+  vec2 r=a+e*dot(a,e)*l*.6+d*.7;vec2 p=b.xz+r*b.w;q=a;
+  gl_Position=uV*vec4(p.x,b.y+altura(p)-altura(b.xz)+.0015,p.y,1.);}`,
+    `in vec2 q;out vec4 o;void main(){o=vec4(.02,.03,.05,.52*(1.-smoothstep(.25,1.,length(q)))*clamp(uLuzColor.g,0.,1.));}`],
 
   // Vehículos modelados (coches.js). b: x y z y sentido; g: escala, giro, cabeceo, modo; h: color de la línea y largo medio.
   coche: [`in vec3 a;in vec4 b;in vec4 g;in vec4 h;in vec4 nm;out vec3 p;out vec3 n;out vec3 q;flat out vec4 k;flat out vec2 w;

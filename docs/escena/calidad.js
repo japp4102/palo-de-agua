@@ -1,8 +1,8 @@
 // Niveles de detalle y el gobernador que baja o sube según los cuadros por segundo medidos.
 export const NIVELES = Object.freeze({
-  alta: { densidad: 2, pixeles: 2.6e6, malla: 1, edificios: 110000, centro: 45000, radio: 19, vias: 2048, arboles: 96, gotas: 5200, cortinas: 14, nubes: 0.5, pasos: 48, luces: 4, sombraEdificios: true, etiquetas: 18 },
-  media: { densidad: 1.5, pixeles: 1.15e6, malla: 2, edificios: 42000, centro: 20000, radio: 14, vias: 1024, arboles: 56, gotas: 2600, cortinas: 11, nubes: 0.4, pasos: 26, luces: 3, sombraEdificios: false, etiquetas: 14 },
-  liviana: { densidad: 1, pixeles: 4.6e5, malla: 3, edificios: 13000, centro: 6000, radio: 9, vias: 768, arboles: 0, gotas: 1100, cortinas: 8, nubes: 0.34, pasos: 16, luces: 2, sombraEdificios: false, etiquetas: 11 },
+  alta: { densidad: 2, pixeles: 2.6e6, malla: 1, edificios: 110000, centro: 45000, radio: 19, vias: 2048, arboles: { alcance: 0.62, detalle: 0.16, medio: 0.6, sombra: 2 }, gotas: 5200, cortinas: 14, nubes: 0.5, pasos: 48, luces: 4, sombraEdificios: true, etiquetas: 18 },
+  media: { densidad: 1.5, pixeles: 1.15e6, malla: 2, edificios: 42000, centro: 20000, radio: 14, vias: 1024, arboles: { alcance: 0.32, detalle: 0.08, medio: 0.36, sombra: 1 }, gotas: 2600, cortinas: 11, nubes: 0.4, pasos: 26, luces: 3, sombraEdificios: false, etiquetas: 14 },
+  liviana: { densidad: 1, pixeles: 4.6e5, malla: 3, edificios: 13000, centro: 6000, radio: 9, vias: 768, arboles: { alcance: 0.17, detalle: 0, medio: 0.36, sombra: 0, quieta: true }, gotas: 1100, cortinas: 8, nubes: 0.34, pasos: 16, luces: 2, sombraEdificios: false, etiquetas: 11 },
 });
 const ORDEN = ['liviana', 'media', 'alta'];
 

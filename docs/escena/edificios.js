@@ -28,6 +28,8 @@ export function crearEdificios(g, base, cancelar) {
   let cuadros = null;
   let pidiendo = 0;
   let falla = false;
+  let porClave = null;
+  let version = 0;
   const centro = { clave: 'centro', estado: 'pendiente' };
 
   async function indice() {
@@ -41,6 +43,8 @@ export function crearEdificios(g, base, cancelar) {
         const [z, x] = clave.split('_').map(Number);
         return { clave, n, centro: [RELIEVE.x0 + (x + 0.5) * ax, 2.8, RELIEVE.z0 + (z + 0.5) * az], radio: Math.hypot(ax, az) / 2 + 0.5, estado: 'pendiente' };
       });
+      porClave = new Map(cuadros.map((c) => [c.clave, c]));
+      version += 1;
     } catch { falla = true; }
   }
 
@@ -54,6 +58,7 @@ export function crearEdificios(g, base, cancelar) {
       const datos = new Uint8Array(await r.arrayBuffer());
       if (cancelar.aborted) return;
       c.n = Math.floor(datos.length / BYTES);
+      if (c !== centro) { c.datos = datos; version += 1; } // los árboles la usan para no nacer sobre un techo
       c.b = g.buffer(datos);
       c.v = g.malla([
         [0, caja, 3], [1, c.b, 4, gl.UNSIGNED_SHORT, true, BYTES, 0, 1], [2, c.b, 2, gl.UNSIGNED_BYTE, true, BYTES, 8, 1],
@@ -67,6 +72,9 @@ export function crearEdificios(g, base, cancelar) {
     get falla() { return falla; },
     get cargados() { return cuadros?.filter((c) => c.estado === 'listo').length ?? 0; },
     get pendientes() { return pidiendo; },
+    get version() { return version; },
+    /** Cuadro por columna y fila, para saber qué hay construido. Mientras no llega el índice cuenta como pendiente. */
+    cuadro(x, z) { return cuadros || falla ? porClave?.get(`${z}_${x}`) : { estado: 'pendiente' }; },
     get centro() { return centro.estado === 'listo'; },
     /** Lista de {cuadro, n, alza} por dibujar. Pide los que faltan, del más cercano al más lejano. */
     elegir({ dist, conCentro, ojo, foco, ve, nivel, t, quieto }) {

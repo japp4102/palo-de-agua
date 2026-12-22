@@ -13,6 +13,17 @@ const LARGO = { trenPunta: 11.15, trenMedio: 11.15, tranviaPunta: 3.8, tranviaMe
 const TOPES = 900; // coches de cada malla
 const E = 1.75;
 
+/** Todo el recorrido de trenes y tranvía, también en viaducto, con el mismo registro de las calles: ahí no nacen árboles. */
+export const rielesDe = (lista) => {
+  const t = lista.flatMap(({ linea, p }, i) => ((linea.modo === 'tren' || linea.modo === 'tranvia') && i % 2 === 0 ? p.slice(1).map((q, k) => [p[k], q]) : []));
+  const d = new DataView(new ArrayBuffer(t.length * 10));
+  t.forEach(([a, q], k) => {
+    [(a.x - RELIEVE.x0) / RELIEVE.ancho, (a.z - RELIEVE.z0) / RELIEVE.alto, (q.x - RELIEVE.x0) / RELIEVE.ancho, (q.z - RELIEVE.z0) / RELIEVE.alto].forEach((w, j) => d.setUint16(k * 10 + j * 2, Math.round(Math.max(0, Math.min(1, w)) * 65535), true));
+    d.setUint8(k * 10 + 8, 3);
+  });
+  return new Uint8Array(d.buffer);
+};
+
 export function crearCapaMetro(g, base, cancelar, terreno) {
   const { gl } = g;
   let metro = null;
@@ -142,7 +153,7 @@ export function crearCapaMetro(g, base, cancelar, terreno) {
     if (corredor) { g.soltar('VertexArray', corredor.v); g.soltar('Buffer', corredor.b); }
     tira ??= g.buffer(new Float32Array([0, -1, 1, -1, 0, 1, 1, 1]));
     const bf = g.buffer(new Uint8Array(franja.buffer));
-    corredor = { b: bf, n: bajos.length, v: g.malla([[0, tira, 2], [1, bf, 4, gl.UNSIGNED_SHORT, true, 10, 0, 1], [2, bf, 1, gl.UNSIGNED_BYTE, false, 10, 8, 1]]) };
+    corredor = { b: bf, n: bajos.length, datos: rielesDe(caminos), v: g.malla([[0, tira, 2], [1, bf, 4, gl.UNSIGNED_SHORT, true, 10, 0, 1], [2, bf, 1, gl.UNSIGNED_BYTE, false, 10, 8, 1]]) };
     if (quietas) { g.soltar('VertexArray', quietas.v); g.soltar('Buffer', quietas.b); }
     const b = g.buffer(new Float32Array(v));
     quietas = { b, v: malla(b), n: v.length / FLOTANTES };

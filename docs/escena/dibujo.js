@@ -1,11 +1,12 @@
 // Dibuja un cuadro completo: cielo, relieve, edificios, lluvia y nubes. No decide nada sobre los datos.
 import { LADO } from './campo.js';
-import { VERTICES } from './edificios.js';
+import { DISTANCIA_EDIFICIOS, VERTICES } from './edificios.js';
 import { AMPLIA, ladoFino } from './vias.js';
 import { alturasDe, mallaRelieve, visor } from './relieve.js';
+import { crearArboles, dosel } from './arboles.js';
 import { limitar, suave } from './geo.js';
 
-const U = { alto: 0, calles: 1, ruido: 2, campo: 3, formas: 4, sombra: 5, vapor: 6, nube: 7, fina: 8, amplia: 9, fotos: 10, verde: 11 };
+const U = { alto: 0, calles: 1, ruido: 2, campo: 3, formas: 4, sombra: 5, vapor: 6, nube: 7, fina: 8, amplia: 9, fotos: 10, verde: 11, valle: 12, dosel: 13 };
 const LADO_VAPOR = 64;
 const mezcla = (a, b, t) => a.map((v, i) => v + (b[i] - v) * t);
 
@@ -24,22 +25,16 @@ export function luzDe({ sol, luna }) {
   return { dir: d.map((v) => v / l), color, ambiente, dia, ocaso, noche: 1 - suave(-0.05, 0.1, y) };
 }
 
-/** Árbol liviano: tronco y copa de dos bolas facetadas. Vértice: x y z y parte (0 tronco, 1 copa). Mide 1 de alto. */
-function mallaArbol() {
-  const v = [];
-  const bola = (cx, cy, cz, r, ry) => {
-    const P = (i, j) => { const a = (i / 6) * Math.PI * 2 + j; const t = (j / 4) * Math.PI; return [cx + Math.sin(t) * Math.cos(a) * r, cy + Math.cos(t) * ry, cz + Math.sin(t) * Math.sin(a) * r, 1]; };
-    for (let j = 0; j < 4; j += 1) for (let i = 0; i < 6; i += 1) {
-      if (j < 3) v.push(...P(i, j), ...P(i, j + 1), ...P(i + 1, j + 1));
-      if (j > 0) v.push(...P(i, j), ...P(i + 1, j + 1), ...P(i + 1, j));
-    }
-  };
-  bola(0, 0.62, 0, 0.40, 0.36); bola(0.2, 0.46, 0.14, 0.26, 0.22);
-  for (let i = 0; i < 3; i += 1) {
-    const q = (k, y) => [Math.cos((k / 3) * 6.283) * 0.045, y, Math.sin((k / 3) * 6.283) * 0.045, 0];
-    v.push(...q(i, 0), ...q(i + 1, 0), ...q(i + 1, 0.4), ...q(i, 0), ...q(i + 1, 0.4), ...q(i, 0.4));
-  }
-  return new Float32Array(v);
+/** Un canal de la imagen, un byte por punto. */
+function unCanal(imagen, canal) {
+  const { width: w, height: h } = imagen;
+  const c = document.createElement('canvas'); c.width = w; c.height = h;
+  const x = c.getContext('2d', { willReadFrequently: true }); x.drawImage(imagen, 0, 0);
+  const o = new Uint8Array(w * h);
+  // Por franjas, para no pedir de una vez cuatro bytes por punto de una imagen grande.
+  for (let y = 0; y < h; y += 256) { const d = x.getImageData(0, y, w, Math.min(256, h - y)).data; for (let i = canal, k = y * w; i < d.length; i += 4, k += 1) o[k] = d[i]; }
+  c.width = 0;
+  return o;
 }
 
 export function crearDibujo(g, terreno) {
@@ -82,9 +77,14 @@ export function crearDibujo(g, terreno) {
   g.textura(U.fina, vacia(false));
   g.textura(U.amplia, vacia(false));
   g.textura(U.verde, vacia(true));
+  g.textura(U.valle, vacia(true));
+  g.textura(U.dosel, vacia(false));
   g.textura(U.fotos, () => gl.texImage3D(gl.TEXTURE_2D_ARRAY, 0, gl.RGBA8, 1, 1, 4, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(16)), { tipo: gl.TEXTURE_2D_ARRAY });
   let hayFotos = 0;
-  let bosque = null;
+  let aguaVista = null;
+  let bosque = null; // siembra de árboles: escena.js la conecta con los edificios y las calles
+  let cuadrosCasas = null;
+  let grados = 0;
   let ventanas = null; // [{x0, z0, lado, t, d}] fina y amplia
 
   const azar = (n, k) => { let s = 11; return new Float32Array(Array.from({ length: n * k }, () => (s = (s * 16807) % 2147483647) / 2147483647)); };
@@ -139,9 +139,8 @@ export function crearDibujo(g, terreno) {
       const x0 = Math.round((foco[0] + (dx / l) * lado * 0.2 - lado / 2) / paso) * paso;
       const z0 = Math.round((foco[2] + (dz / l) * lado * 0.2 - lado / 2) / paso) * paso;
       const lista = e.vias.en({ x0, z0, lado });
-      const casas = e.nivel.arboles && e.dist < 7 && e.capas.edificios ? e.casas : [];
       const riel = e.metro?.corredor;
-      const clave = `${x0.toFixed(3)} ${z0.toFixed(3)} ${lado} ${lista.length} ${casas.length} ${riel?.n ?? 0}`;
+      const clave = `${x0.toFixed(3)} ${z0.toFixed(3)} ${lado} ${lista.length} ${riel?.n ?? 0}`;
       if (v.clave === clave) return;
       Object.assign(v, { clave, x0, z0, lado });
       gl.activeTexture(gl.TEXTURE0 + v.unidad);
@@ -152,11 +151,6 @@ export function crearDibujo(g, terreno) {
       gl.blendEquation(gl.MAX);
       gl.clearColor(0, 0, 0, 0);
       gl.clear(gl.COLOR_BUFFER_BIT);
-      if (casas.length) {
-        const h = programa('huella');
-        gl.uniform4f(h.uVentana, x0, z0, lado, px);
-        for (const c of casas) { gl.bindVertexArray(c.v); gl.drawArraysInstanced(gl.TRIANGLES, 0, 12, c.n); }
-      }
       const u = programa('via');
       gl.uniform4f(u.uVentana, x0, z0, lado, px);
       for (const c of riel?.n ? [...lista, riel] : lista) { gl.bindVertexArray(c.v); gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, c.n); }
@@ -171,6 +165,7 @@ export function crearDibujo(g, terreno) {
   return {
     get triangulos() { return triangulos; },
     get hayRelieve() { return hayRelieve; },
+    get arboles() { return { cuantos: bosque?.cuantos ?? 0, pendientes: bosque?.pendientes ?? false }; },
     /** Ruido en 3D de las nubes, calculado por la tarjeta en 64 capas. */
     vapor() {
       const t = g.textura(U.vapor, () => gl.texStorage3D(gl.TEXTURE_3D, 1, gl.RGBA8, LADO_VAPOR, LADO_VAPOR, LADO_VAPOR), { repetir: true, tipo: gl.TEXTURE_3D });
@@ -195,6 +190,8 @@ export function crearDibujo(g, terreno) {
       this.formas();
     },
     calles(imagen) {
+      aguaVista = [unCanal(imagen, 1), imagen.width, imagen.height];
+      bosque?.agua(...aguaVista);
       g.textura(U.calles, () => gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB8, gl.RGB, gl.UNSIGNED_BYTE, imagen), { mip: true });
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
       const an = gl.getExtension('EXT_texture_filter_anisotropic');
@@ -212,7 +209,17 @@ export function crearDibujo(g, terreno) {
       if (an) gl.texParameterf(gl.TEXTURE_2D_ARRAY, an.TEXTURE_MAX_ANISOTROPY_EXT, 6);
       hayFotos = 1;
     },
-    verde(imagen) { g.textura(U.verde, () => gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, gl.RED, gl.UNSIGNED_BYTE, imagen)); },
+    /** Conecta los árboles con los edificios (para no nacer sobre un techo). */
+    sembrar(casas, base, cancelar) { cuadrosCasas = casas; bosque = crearArboles(g, terreno, cancelar, base); if (aguaVista) bosque.agua(...aguaVista); },
+    /** cual: 'region' o 'valle'. Grados de verde: el suelo los pinta y los árboles nacen donde los hay. */
+    verde(imagen, cual = 'region') {
+      const datos = unCanal(imagen, 0);
+      const unidad = cual === 'valle' ? U.valle : U.verde;
+      g.textura(unidad, () => gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, imagen.width, imagen.height, 0, gl.RED, gl.UNSIGNED_BYTE, datos), { mip: true });
+      if (!grados) { g.textura(U.dosel, () => gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, 256, 256, 0, gl.RGBA, gl.UNSIGNED_BYTE, dosel(256)), { repetir: true, mip: true }); const an = gl.getExtension('EXT_texture_filter_anisotropic'); if (an) gl.texParameterf(gl.TEXTURE_2D, an.TEXTURE_MAX_ANISOTROPY_EXT, 4); }
+      grados |= cual === 'valle' ? 2 : 1;
+      bosque?.verdor.poner(cual, datos, imagen.width, imagen.height);
+    },
     /** Normales, rincones y densidad de ciudad: se calculan una vez. */
     formas() {
       const { ancho, alto } = terreno.mapa;
@@ -305,7 +312,32 @@ export function crearDibujo(g, terreno) {
 
       gl.enable(gl.DEPTH_TEST);
       gl.depthFunc(gl.LEQUAL);
+      const arboles = bosque?.elegir({ vista, nivel: n, quieto: e.quieto, vias: e.vias, cuadrosCasas, riel: e.metro?.corredor ?? null, conCasas: e.capas.edificios && e.dist < DISTANCIA_EDIFICIOS }) ?? [];
+      const conCasas = e.capas.edificios && e.casas.length > 0;
+      const casas = (sombra) => {
+        const u = programa('edificio', e);
+        gl.uniform1f(u.uSombra, sombra);
+        for (const c of e.casas) {
+          if (sombra && !c.cerca) continue; // de lejos la sombra no se distingue
+          gl.uniform1f(u.uAlza, c.alza);
+          gl.bindVertexArray(c.v);
+          gl.drawArraysInstanced(gl.TRIANGLES, 0, VERTICES, c.n);
+          triangulos += (c.n * VERTICES) / 3;
+        }
+      };
+      const copas = (nombre, sirve, sombra = false) => {
+        const lista = arboles.filter(sirve); if (!lista.length) return;
+        const u = programa(nombre, e);
+        for (const x of lista) {
+          gl.uniform1f(u.uEspecie, x.especie);
+          gl.bindVertexArray(sombra ? x.sombra : x.v);
+          if (sombra) gl.drawArraysInstanced(gl.TRIANGLES, 0, 24, x.n); else gl.drawElementsInstanced(gl.TRIANGLES, x.puntas, gl.UNSIGNED_SHORT, 0, x.n);
+          triangulos += (x.n * (sombra ? 24 : x.puntas)) / 3;
+        }
+      };
+
       const suelo = programa('relieve', e);
+      gl.uniform3f(suelo.uVerde, grados & 1, grados & 2 ? 1 : 0, Math.max(0.001, n.arboles.alcance * (bosque?.lleno ?? 0)));
       ventanas?.forEach((v, i) => gl.uniform4f(suelo[i ? 'uAmplia' : 'uFina'], v.x0 ?? 0, v.z0 ?? 0, v.lado || 1, conVias && v.clave ? 1 : 0));
       gl.bindVertexArray(malla.v);
       const ve = visor(vista.M);
@@ -315,48 +347,27 @@ export function crearDibujo(g, terreno) {
         triangulos += b.cuenta / 3;
       }
 
-      if (e.capas.edificios && e.casas.length) {
-        const u = programa('edificio', e);
-        const todas = (sombra) => {
-          gl.uniform1f(u.uSombra, sombra);
-          for (const c of e.casas) {
-            if (sombra && !c.cerca) continue; // de lejos la sombra no se distingue
-            gl.uniform1f(u.uAlza, c.alza);
-            gl.bindVertexArray(c.v);
-            gl.drawArraysInstanced(gl.TRIANGLES, 0, VERTICES, c.n);
-            triangulos += (c.n * VERTICES) / 3;
-          }
-        };
-        if (n.sombraEdificios && e.dist < 9 && e.luz.color[1] > 0.1) {
-          // Sombras proyectadas al suelo; la plantilla evita que dos sombras se oscurezcan entre sí.
-          gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
-          gl.enable(gl.STENCIL_TEST); gl.stencilFunc(gl.EQUAL, 0, 255); gl.stencilOp(gl.KEEP, gl.KEEP, gl.INCR);
-          gl.enable(gl.POLYGON_OFFSET_FILL); gl.polygonOffset(-2, -6);
-          gl.depthMask(false);
-          todas(1);
-          gl.depthMask(true);
-          gl.disable(gl.POLYGON_OFFSET_FILL); gl.disable(gl.STENCIL_TEST); gl.disable(gl.BLEND);
+      if (e.luz.color[1] > 0.1) {
+        // Sombras proyectadas al suelo; la plantilla evita que dos sombras se oscurezcan entre sí.
+        gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+        gl.enable(gl.STENCIL_TEST); gl.stencilFunc(gl.EQUAL, 0, 255); gl.stencilOp(gl.KEEP, gl.KEEP, gl.INCR);
+        gl.enable(gl.POLYGON_OFFSET_FILL); gl.polygonOffset(-2, -6);
+        gl.depthMask(false);
+        if (conCasas && n.sombraEdificios && e.dist < 9) casas(1);
+        copas('arbolSombra', (x) => x.detalle < n.arboles.sombra, true);
+        if (arboles.length && bosque.pies.n) {
+          programa('arbolMancha', e); gl.stencilOp(gl.KEEP, gl.KEEP, gl.KEEP);
+          gl.bindVertexArray(bosque.pies.v); gl.drawArraysInstanced(gl.TRIANGLES, 0, 24, bosque.pies.n);
+          triangulos += bosque.pies.n * 8;
         }
-        todas(0);
+        gl.depthMask(true);
+        gl.disable(gl.POLYGON_OFFSET_FILL); gl.disable(gl.STENCIL_TEST); gl.disable(gl.BLEND);
       }
-      if (n.arboles && e.dist < 7) {
-        if (bosque?.lado !== n.arboles) {
-          if (bosque) { g.soltar('VertexArray', bosque.v); bosque.b.forEach((b) => g.soltar('Buffer', b)); }
-          const forma = mallaArbol(); const l = n.arboles; const q = new Float32Array(l * l * 2);
-          for (let i = 0; i < l * l; i += 1) q.set([(i % l) - l / 2, Math.floor(i / l) - l / 2], i * 2);
-          const b = [g.buffer(forma), g.buffer(q)];
-          bosque = { lado: l, b, puntas: forma.length / 4, v: g.malla([[0, b[0], 4], [1, b[1], 2, gl.FLOAT, false, 0, 0, 1]]) };
-        }
-        const u = programa('arbol', e);
-        const paso = 0.014 * 2 ** (limitar(Math.round(Math.log2(Math.max(0.1, e.dist) / 0.8) * 2), 0, 5) / 2); // por saltos, para que no bailen al acercarse
-        const [fx, , fz] = vista.foco; const [ox, , oz] = vista.ojo; const dl = Math.hypot(fx - ox, fz - oz) || 1;
-        const corre = bosque.lado * paso * 0.12;
-        gl.uniform3f(u.uRejilla, Math.round((fx + ((fx - ox) / dl) * corre) / paso) * paso, Math.round((fz + ((fz - oz) / dl) * corre) / paso) * paso, paso);
-        ventanas?.forEach((v, i) => gl.uniform4f(u[i ? 'uAmplia' : 'uFina'], v.x0 ?? 0, v.z0 ?? 0, v.lado || 1, conVias && v.clave ? 1 : 0));
-        gl.bindVertexArray(bosque.v);
-        gl.drawArraysInstanced(gl.TRIANGLES, 0, bosque.puntas, bosque.lado ** 2);
-        triangulos += (bosque.lado ** 2 * bosque.puntas) / 3;
-      }
+      if (conCasas) casas(0);
+      copas('arbolCerca', (x) => x.detalle === 0);
+      copas('arbol', (x) => x.detalle === 1);
+      copas('arbolLejos', (x) => x.detalle === 2);
+
       if (e.metro) {
         programa('caja', e);
         gl.bindVertexArray(e.metro.quietas.v);
