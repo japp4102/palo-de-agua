@@ -99,12 +99,37 @@ export function crearMarcas({ lienzo, camara, terreno, textos }) {
     c.restore();
   }
 
+  const pinEn = ({ lat, lon }, dist) => ({ g: enMapa(lat, lon), n: enMapa(lat, lon, 1.05 * Math.min(1, dist / 26)) });
+  /** onda: de 0 a 1, cuánto se ha abierto el aro del suelo; sin ella no hay aro. */
+  function dibujarPin({ g, n }, onda = null) {
+    c.lineWidth = 2;
+    if (onda !== null) {
+      c.strokeStyle = `rgb(255 255 255 / ${0.9 * (1 - onda)})`;
+      c.beginPath();
+      c.ellipse(g[0], g[1], 7 + onda * 24, 3 + onda * 10, 0, 0, VUELTA);
+      c.stroke();
+    }
+    c.strokeStyle = 'rgb(11 14 22 / .55)';
+    c.lineWidth = 4;
+    c.beginPath(); c.moveTo(g[0], g[1]); c.lineTo(n[0], n[1]); c.stroke();
+    c.strokeStyle = '#fff';
+    c.lineWidth = 2;
+    c.stroke();
+    c.fillStyle = '#fff';
+    c.shadowColor = 'rgb(0 0 0 / .5)';
+    c.shadowBlur = 8;
+    c.beginPath(); c.arc(n[0], n[1], 9, 0, VUELTA); c.fill();
+    c.shadowBlur = 0;
+    c.fillStyle = AZUL;
+    c.beginPath(); c.arc(n[0], n[1], 5, 0, VUELTA); c.fill();
+  }
+
   return {
     get toques() { return toques; },
     get astros() { return astrosEn; },
     olvidar() { visto.clear(); previas = new Map(); },
     pintar(e) {
-      const { W, H, densidad, t, dt, quieto, libre, ocupadas, nivel, cielo, punto, estaciones, rayos, tormenta, verDatos, capas, dist, ahoraMs, mira, calles = [], paradas = [] } = e;
+      const { W, H, densidad, t, dt, quieto, libre, ocupadas, nivel, cielo, punto, tentativo = null, estaciones, rayos, tormenta, verDatos, capas, dist, ahoraMs, mira, calles = [], paradas = [] } = e;
       c.setTransform(densidad, 0, 0, densidad, 0, 0);
       c.clearRect(0, 0, W, H);
       c.textBaseline = 'middle';
@@ -131,6 +156,13 @@ export function crearMarcas({ lienzo, camara, terreno, textos }) {
 
       // La mira del teclado reserva su sitio: las etiquetas se acomodan alrededor.
       if (mira) bloqueadas.push({ x: mira[0] - 20, y: mira[1] - 20, ancho: 40, alto: 40 });
+
+      // El pin también: la ficha del sol o de la luna no le cae encima.
+      const pin = punto && pinEn(punto, dist);
+      if (pin && pin.g[2] > 0.05) {
+        const arriba = Math.min(pin.n[1], pin.g[1]) - 12;
+        bloqueadas.push({ x: pin.n[0] - 14, y: arriba, ancho: 28, alto: Math.max(pin.n[1], pin.g[1]) + 8 - arriba });
+      }
 
       // Sol y luna: si se ven, se pueden arrastrar; si quedaron fuera de cuadro o tras la montaña, una ficha en el borde lleva a ellos.
       for (const cual of ['sol', 'luna']) {
@@ -184,34 +216,11 @@ export function crearMarcas({ lienzo, camara, terreno, textos }) {
         c.restore();
       }
 
-      // Pin del punto elegido.
-      if (punto) {
-        const g = enMapa(punto.lat, punto.lon);
-        const alto = 1.05 * Math.min(1, dist / 26);
-        const n = enMapa(punto.lat, punto.lon, alto);
-        if (g[2] > 0.05 && n[1] > libre.y - 20) {
-          const z = quieto ? 0.35 : (t % 2.6) / 2.6;
-          c.lineWidth = 2;
-          c.strokeStyle = `rgb(255 255 255 / ${0.9 * (1 - z)})`;
-          c.beginPath();
-          c.ellipse(g[0], g[1], 7 + z * 24, 3 + z * 10, 0, 0, VUELTA);
-          c.stroke();
-          c.strokeStyle = 'rgb(11 14 22 / .55)';
-          c.lineWidth = 4;
-          c.beginPath(); c.moveTo(g[0], g[1]); c.lineTo(n[0], n[1]); c.stroke();
-          c.strokeStyle = '#fff';
-          c.lineWidth = 2;
-          c.stroke();
-          c.fillStyle = '#fff';
-          c.shadowColor = 'rgb(0 0 0 / .5)';
-          c.shadowBlur = 8;
-          c.beginPath(); c.arc(n[0], n[1], 9, 0, VUELTA); c.fill();
-          c.shadowBlur = 0;
-          c.fillStyle = AZUL;
-          c.beginPath(); c.arc(n[0], n[1], 5, 0, VUELTA); c.fill();
-          const arriba = Math.min(n[1], g[1]) - 12;
-          bloqueadas.push({ x: n[0] - 14, y: arriba, ancho: 28, alto: Math.max(n[1], g[1]) + 8 - arriba });
-        }
+      // Pin del punto elegido. El de un toque que aún puede ser doble va atenuado y sin onda.
+      if (pin && pin.g[2] > 0.05 && pin.n[1] > libre.y - 20) dibujarPin(pin, quieto ? 0.35 : (t % 2.6) / 2.6);
+      if (tentativo) {
+        const p = pinEn(tentativo, dist);
+        if (p.g[2] > 0.05) { c.globalAlpha = 0.65; dibujarPin(p); c.globalAlpha = 1; }
       }
 
       const candidatas = [];

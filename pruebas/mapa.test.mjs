@@ -102,7 +102,7 @@ test('controles: el panel trae su propio botón de cerrar, a la vista en el celu
   const portada = leer('docs/portada.js');
   const panel = portada.slice(portada.indexOf('function pintarControles()'), portada.indexOf('function pintarPlano()'));
   assert.match(panel, /pintar\(\$\('controles'\),\s*(?:\/\/[^\n]*\s*)?h\('div', \{ clase: 'controles-cabeza' \}.*boton\('cerrar-controles', x\.cerrarControles, cerrarControles\)/);
-  assert.match(portada, /function cerrarControles\(\) \{\s*abrirControles\(false\);\s*\$\('abrir-controles'\)\.focus/);
+  assert.match(portada, /function cerrarControles\(\) \{\s*abrirControles\(false\);\s*\$\(explorando \? 'm-capas' : 'abrir-controles'\)\.focus/);
   const angosto = leer('docs/estilo.css').split('@media (max-width: 1079px) {')[1].split('\n}')[0];
   assert.match(angosto, /\.controles-cabeza \{ display: flex;[^}]*position: sticky; top: 0;[^}]*background: var\(--color-surface-primary\)/);
   assert.deepEqual([T.es.cerrarControles, T.en.cerrarControles], ['Cerrar', 'Close']);
@@ -133,6 +133,20 @@ test('siempre a la vista: el aviso oficial, la línea 123 y los créditos', () =
   assert.match(html, /<header[\s\S]*href="tel:123"[\s\S]*<\/header>/);
   for (const i of ['es', 'en']) for (const c of ['NASA GIBS', 'NOAA GOES-19', 'ETOPO1', 'U.S. Geological Survey']) assert.ok(T[i].creditosMapa.includes(c), `${i}: ${c}`);
   assert.match(codigo, /openstreetmap\.org\/copyright/);
+});
+
+test('explorar el mapa: la lista deja libre el crédito, el Metro dice que es horario y los controles respetan la muesca', () => {
+  const css = leer('docs/estilo.css');
+  const listas = css.match(/html\[data-mapa='3d'\](?:\[data-explorar\])? \.sugerencias \{[^}]*\}/g);
+  assert.equal(listas.length, 2);
+  for (const r of listas) assert.match(r, /top: calc\([^;]*var\(--credito/);
+  assert.match(leer('docs/portada.js'), /setProperty\('--credito'/);
+  const controles = css.match(/\.controles \{ position: fixed;[^}]*\}/g);
+  assert.equal(controles.length, 2);
+  for (const r of controles) for (const lado of ['left', 'right']) assert.ok(r.includes(`env(safe-area-inset-${lado})`), lado);
+  assert.match(html, /id="credito-mapa"[\s\S]*?id="credito-metro"[^>]*data-t="metroCorto"[\s\S]*?<\/p>/);
+  assert.match(T.es.metroCorto, /horario programado/);
+  assert.match(T.en.metroCorto, /scheduled/);
 });
 
 test('la respuesta no promete minutos ni dirección', () => {
