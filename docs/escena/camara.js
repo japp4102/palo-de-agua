@@ -4,9 +4,9 @@
 import { CAJA, aLat, aLon, aX, aZ, dentro, limitar } from './geo.js';
 
 const R = Math.PI / 180;
-export const LIMITES = Object.freeze({ dist: [0.09, 58], incl: [-84, 72] });
+export const LIMITES = Object.freeze({ dist: [0.09, 58], incl: [-84, 85] });
 const ORBITA_MINIMA = 14; // grados: por debajo de esto ya no baja la cámara, solo sube la mirada
-export const VALLE = Object.freeze({ lat: 6.232, lon: -75.578, dist: 13, incl: 21, giro: 187 });
+export const VALLE = Object.freeze({ lat: 6.232, lon: -75.578, dist: 13, incl: 21, giro: 7 });
 
 const cruz = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
 const punto = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
@@ -169,10 +169,11 @@ export function crearCamara(altura) {
       posar();
     },
     /** Gira e inclina ya mismo alrededor del centro. */
-    orbitar(giro, incl) {
+    /** conSuelo: no sube la mirada más allá del horizonte. Es para los dedos: dos que suben de más dejaban solo cielo. */
+    orbitar(giro, incl, conSuelo = false) {
       asentar();
       actual.giro += giro;
-      actual.incl = limitar(actual.incl + incl, ...LIMITES.incl);
+      actual.incl = limitar(actual.incl + incl, conSuelo ? Math.min(actual.incl, ORBITA_MINIMA) : LIMITES.incl[0], LIMITES.incl[1]);
       Object.assign(meta, actual);
       refrescar();
     },

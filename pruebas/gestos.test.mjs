@@ -4,10 +4,11 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { BORDE, LIMITES, crearCamara } from '../docs/escena/camara.js';
 import { EXAGERACION, aX, aZ } from '../docs/escena/geo.js';
-import { conectarGestos, dominante } from '../docs/escena/gestos.js';
+import { GANANCIA, conectarGestos, dominante } from '../docs/escena/gestos.js';
 import { T } from '../docs/textos.js';
 import { textosDe } from '../docs/escena/idioma.js';
 import { crearTerreno } from '../docs/escena/relieve.js';
+import { crearMarcas } from '../docs/escena/marcas.js';
 import { png } from './png.mjs';
 
 // Un valle inventado con laderas tan empinadas como las de Medellín (hasta 0,7 de pendiente con la exageración).
@@ -227,9 +228,9 @@ test('dos dedos: gana un solo gesto y el pellizco no inclina ni rota por acciden
   // Los avisos llegan dedo por dedo: con uno solo movido se espera más.
   assert.equal(que([0, -16], [0, 0]), null);
   assert.equal(que([0, 0], [32, 6]), 'zoom');
-  // Los dedos muy separados giran aunque el umbral se cumpla antes de los 6 grados.
-  assert.equal(dominante([100, 300], [260, 300], [100, 293], [260, 308]), null);
-  assert.equal(dominante([100, 300], [260, 300], [100, 291], [260, 309]), 'giro');
+  // Rotar pide un giro claro: con los dedos separados el umbral se cumple antes, y se espera.
+  assert.equal(dominante([100, 300], [260, 300], [100, 291], [260, 309]), null);
+  assert.equal(dominante([100, 300], [260, 300], [100, 285], [260, 315]), 'giro');
   // Uno encima del otro y bajando juntos no es inclinar.
   assert.equal(dominante([200, 200], [205, 330], [200, 214], [205, 344]), 'zoom');
 });
@@ -263,11 +264,11 @@ test('dos dedos, aviso por aviso: inclinar responde a cualquier velocidad, tambi
 });
 
 /** Un lienzo de mentira con lo justo para mandar punteros. */
-function mesa(gestos) {
+function mesa(gestos, propias = {}) {
   const lienzo = Object.assign(new EventTarget(), { style: {}, getBoundingClientRect: () => ({ left: 0, top: 0 }), setPointerCapture() {}, matches: () => false });
   const hechos = [];
-  const a = Object.fromEntries(['tomar', 'llevar', 'orbitar', 'soltar', 'frenar', 'tocar', 'marcar', 'acercarA', 'mover', 'desplazar', 'usarTeclado', 'arrastrarAstro', 'finAstro', 'verNorte'].map((k) => [k, (...x) => { hechos.push([k, ...x]); }]));
-  Object.assign(a, { buscar: () => null, enElLimite: () => false });
+  const a = Object.fromEntries(['tomar', 'llevar', 'orbitar', 'soltar', 'frenar', 'tocar', 'marcar', 'acercarA', 'mover', 'desplazar', 'usarTeclado', 'verNorte', 'verCielo'].map((k) => [k, (...x) => { hechos.push([k, ...x]); propias[k]?.(...x); }]));
+  Object.assign(a, { sinMapa: propias.sinMapa ?? (() => false), buscar: propias.buscar ?? (() => null), enElLimite: () => false });
   const mano = conectarGestos(lienzo, a, { gestos });
   let ms = 1000;
   const manda = (tipo, id, x, y, mas = {}) => { ms += 10; const e = new Event(tipo, { cancelable: true }); Object.defineProperty(e, 'timeStamp', { value: ms }); lienzo.dispatchEvent(Object.assign(e, { pointerId: id, pointerType: 'touch', isPrimary: id === 1, button: 0, clientX: x, clientY: y, ...mas })); return e; };
@@ -286,6 +287,18 @@ test('dedos: en la página uno en vertical no toca el mapa y uno de lado lo desp
     assert.deepEqual(m.que(), esperado, `${modo} ${dx},${dy}`);
     m.mano.soltar();
   }
+});
+
+test('mirando el sol a propósito: subir el dedo devuelve la mirada al mapa, sin mover el lugar', () => {
+  let incl = -38;
+  const m = mesa('completo', { sinMapa: () => incl < 0, orbitar: (g, i) => { incl += i; } });
+  m.manda('pointerdown', 1, 195, 640);
+  for (let y = 620; y >= 380; y -= 20) m.manda('pointermove', 1, 195, y);
+  m.manda('pointerup', 1, 195, 380);
+  assert.deepEqual([...new Set(m.que())], ['orbitar']);
+  assert.ok(incl > 14, `quedó en ${incl}`);
+  m.manda('pointerdown', 1, 195, 640); m.manda('pointermove', 1, 195, 600); m.manda('pointerup', 1, 195, 600);
+  assert.deepEqual(m.que(), ['tomar', 'llevar', 'soltar'], 'con el mapa a la vista, un dedo vuelve a moverlo');
 });
 
 test('inclinar en el lienzo: con los avisos dedo por dedo el mapa no se desplaza', () => {
@@ -326,21 +339,22 @@ test('toques: uno elige, dos seguidos acercan sin elegir y uno con dos dedos ale
   toque(100);
   // La señal sale de una vez; elegir espera al segundo toque.
   assert.deepEqual(hechos(), [['marcar', [100, 100]]]);
-  await dormir(290);
+  await dormir(340);
   assert.deepEqual(hechos(), [['tocar', 100, 100], ['marcar', null]]);
   toque(100); m.pausa(180); toque(104);
-  await dormir(290);
-  assert.deepEqual(hechos(), [['marcar', [100, 100]], ['marcar', null], ['acercarA', 104, 100, 0.5]]);
+  await dormir(340);
+  assert.deepEqual(hechos(), [['marcar', [100, 100]], ['marcar', null], ['acercarA', 104, 100, 0.3]]);
+  m.pausa(600);
   // Dos toques lejos uno del otro son dos toques, y un arrastre enseguida no se come el toque.
   toque(100); toque(200);
-  await dormir(290);
+  await dormir(340);
   assert.deepEqual(hechos().filter((h) => h[0] === 'tocar'), [['tocar', 100, 100], ['tocar', 200, 100]]);
   toque(100); m.manda('pointerdown', 1, 110, 100); m.manda('pointermove', 1, 150, 100); m.manda('pointerup', 1, 150, 100);
-  await dormir(290);
+  await dormir(340);
   assert.deepEqual(hechos().map((h) => h[0]), ['marcar', 'tocar', 'marcar', 'tomar', 'llevar', 'soltar']);
   // Salir a mitad de la espera no deja ni la señal ni el toque.
   toque(100); m.manda('pointercancel', 1, 100, 100);
-  await dormir(290);
+  await dormir(340);
   assert.deepEqual(hechos(), [['marcar', [100, 100]], ['marcar', null]]);
   m.manda('pointerdown', 1, 100, 100); m.manda('pointerdown', 2, 200, 100); m.manda('pointerup', 2, 200, 100); m.manda('pointerup', 1, 100, 100);
   await dormir(330);
@@ -350,6 +364,24 @@ test('toques: uno elige, dos seguidos acercan sin elegir y uno con dos dedos ale
   p.manda('pointerdown', 1, 50, 50); p.manda('pointerup', 1, 50, 50);
   assert.deepEqual(p.que(), ['tocar']);
   p.mano.soltar();
+});
+
+test('toques seguidos al acercar: el tercero no elige un punto por error, y cuatro acercan dos veces', async () => {
+  const m = mesa('completo');
+  const toque = () => { m.manda('pointerdown', 1, 100, 100); m.manda('pointerup', 1, 101, 100); m.pausa(80); };
+  toque(); toque(); toque();
+  await dormir(340);
+  assert.equal(m.que().filter((k) => k === 'tocar').length, 0);
+  m.pausa(600);
+  for (let i = 0; i < 4; i += 1) toque();
+  await dormir(340);
+  const hizo = m.que();
+  assert.deepEqual([hizo.filter((k) => k === 'acercarA').length, hizo.includes('tocar')], [2, false]);
+  m.pausa(600);
+  toque();
+  await dormir(340);
+  assert.ok(m.que().includes('tocar'), 'pasado un momento, un toque vuelve a elegir');
+  m.mano.soltar();
 });
 
 test('dedos: una cancelación o un aviso perdido no dejan el mapa atascado', () => {
@@ -367,8 +399,11 @@ test('dedos: una cancelación o un aviso perdido no dejan el mapa atascado', () 
   m.manda('pointerdown', 1, 100, 100); m.manda('pointerdown', 2, 200, 100); m.manda('pointermove', 1, 80, 100); m.manda('pointermove', 2, 220, 100); m.manda('pointermove', 2, 240, 100);
   m.manda('pointerup', 1, 80, 100);
   m.hechos.length = 0;
+  // Lo que tiembla al levantarse no corta el empuje del pellizco ni cuenta como toque; si se arrastra, sigue sin salto.
   m.manda('pointermove', 2, 243, 100);
-  assert.deepEqual(m.hechos.map((h) => h.slice(0, 3)), [['tomar', 240, 100], ['llevar', 243, 100]]);
+  assert.deepEqual(m.hechos, []);
+  m.manda('pointermove', 2, 254, 100);
+  assert.deepEqual(m.hechos.map((h) => h.slice(0, 3)), [['tomar', 243, 100], ['llevar', 254, 100]]);
   m.mano.soltar();
 });
 
@@ -390,6 +425,154 @@ test('ratón y teclado: izquierdo desplaza, derecho o Ctrl giran, el clic derech
   // Lo que se lee y lo que se oye dicen lo mismo que hacen las teclas y el ratón.
   assert.match(textosDe('es').teclas, /Flechas para mover.*Mayús con flechas para girar/);
   assert.match(textosDe('en').teclas, /Arrows to move.*Shift with arrows to turn/);
-  assert.match(T.es.gestosRaton, /Arrastra para desplazar.*rueda.*cursor/);
-  assert.match(T.en.gestosRaton, /Drag to pan.*wheel.*cursor/);
+  assert.deepEqual(T.es.guiaRaton.map((q) => q[1]), ['Arrastra para mover', 'La rueda acerca']);
+  assert.deepEqual(T.en.guiaRaton.map((q) => q[1]), ['Drag to move', 'The wheel zooms']);
+});
+
+test('cielo: tocarlo o arrastrarlo nunca mueve la cámara hacia el sol ni cambia la hora', async () => {
+  for (const hallado of [{ tipo: 'cielo', cual: 'sol' }, { tipo: 'astro', cual: 'luna' }]) for (const [modo, tipo] of [['completo', 'touch'], ['pagina', 'mouse']]) {
+    const m = mesa(modo, { buscar: () => hallado });
+    m.manda('pointerdown', 1, 200, 60, { pointerType: tipo }); m.manda('pointermove', 1, 240, 64, { pointerType: tipo }); m.manda('pointermove', 1, 260, 90, { pointerType: tipo }); m.manda('pointerup', 1, 260, 90, { pointerType: tipo });
+    assert.deepEqual(m.que(), ['tomar', 'llevar', 'llevar', 'soltar']);
+    m.manda('pointerdown', 1, 200, 60, { pointerType: tipo }); m.manda('pointerup', 1, 200, 60, { pointerType: tipo });
+    await dormir(tipo === 'touch' ? 340 : 0);
+    assert.ok(!m.que().some((q) => /cielo|astro/i.test(q)));
+    m.mano.soltar();
+  }
+  // La escena no guarda ningún camino del toque al sol, y sus marcas no ofrecen el cielo como algo que se toca.
+  const [escena, marcas, gestos] = ['escena', 'marcas', 'gestos'].map((f) => readFileSync(new URL(`../docs/escena/${f}.js`, import.meta.url), 'utf8'));
+  const tocar = escena.slice(escena.indexOf('    tocar(x, y) {'), escena.indexOf('    elegirCentro()'));
+  assert.ok(tocar.length > 50);
+  assert.doesNotMatch(tocar, /verCielo|astro|ponerHora/);
+  assert.doesNotMatch(escena, /arrastrarAstro|alMoverHora/);
+  for (const f of [marcas, gestos]) assert.doesNotMatch(f, /'astro'|'cielo'|arrastrarAstro/);
+  assert.equal(typeof crearMarcas, 'function');
+});
+
+/** Los dedos de verdad sobre la cámara y el relieve de verdad, a 60 cuadros por segundo. */
+function telefono(pose, pantalla, alturas) {
+  const c = camaraEn(pose, pantalla, alturas);
+  const m = mesa('completo', { ...Object.fromEntries(['tomar', 'llevar', 'orbitar', 'soltar', 'frenar', 'acercarA'].map((k) => [k, (...x) => c[k](...x)])) });
+  const cuadros = (n) => { for (let i = 0; i < n; i += 1) c.paso(1 / 60); };
+  /** Pellizco centrado en x, y: los dedos van de sep0 a sep1 en n avisos. Devuelve lo más que se corrió el lugar del centro. */
+  const pellizco = (x, y, sep0, sep1, { n = 14, uno = false, quieto = 0 } = {}) => {
+    const q = c.sueloEn(x, y);
+    let [corre, xc] = [0, x];
+    const en = (s) => (uno ? [[x - sep0 / 2, y], [x - sep0 / 2 + s, y]] : [[x - s / 2, y + s / 5], [x + s / 2, y - s / 5]]);
+    const [a, b] = en(sep0);
+    m.manda('pointerdown', 1, ...a); m.manda('pointerdown', 2, ...b);
+    for (let i = 1; i <= n; i += 1) {
+      const [p, r] = en(sep0 + ((sep1 - sep0) * i) / n);
+      m.manda('pointermove', 1, ...p); m.manda('pointermove', 2, ...r);
+      cuadros(1);
+      xc = (p[0] + r[0]) / 2;
+      if (!uno) corre = Math.max(corre, lejosDe(c, q, xc, y));
+    }
+    const [p, r] = en(sep1);
+    if (quieto) m.pausa(quieto);
+    m.manda('pointerup', 2, ...r); m.manda('pointermove', 1, p[0] + 2, p[1]); m.manda('pointerup', 1, p[0] + 2, p[1]);
+    cuadros(60);
+    if (!uno) corre = Math.max(corre, lejosDe(c, q, xc, y));
+    return corre;
+  };
+  const doble = (x, y) => { for (let i = 0; i < 2; i += 1) { m.manda('pointerdown', 1, x, y); m.manda('pointerup', 1, x, y); m.pausa(120); } cuadros(60); m.pausa(400); };
+  return { c, m, pellizco, doble, cuadros };
+}
+const VALLE_CEL = { lat: 6.232, lon: -75.578, dist: 13, incl: 21, giro: 187 };
+const CELULARES = [[390, 812, { ...SIN, arriba: 60, abajo: 150 }], [360, 608, { ...SIN, arriba: 60, abajo: 150 }]];
+
+test('pellizco: de 80 a 260 puntos acerca entre 5 y 6,5 veces, cerrar devuelve y empieza sin salto', () => {
+  assert.ok(3.25 ** GANANCIA > 5 && 3.25 ** GANANCIA < 6);
+  const alturas = relieveReal();
+  for (const pantalla of CELULARES) {
+    const [x, y] = [pantalla[0] / 2, pantalla[1] * 0.55];
+    for (const op of [{}, { uno: true }]) {
+      const { c, m, pellizco } = telefono(VALLE_CEL, pantalla, alturas);
+      pellizco(x, y, 80, 260, op);
+      const veces = 13 / c.actual.dist;
+      assert.ok(veces > 4.9 && veces < 7.8, `${pantalla[0]} ${JSON.stringify(op)}: ${veces}`);
+      const lejos = c.actual.dist;
+      pellizco(x, y, 260, 80, op);
+      assert.ok(c.actual.dist / lejos > 4.9, `al cerrar ${c.actual.dist / lejos}`);
+      m.mano.soltar();
+    }
+    // Sin empuje (los dedos se detienen antes de levantarse) la cuenta es la de la ganancia.
+    const { c, m, pellizco } = telefono(VALLE_CEL, pantalla, alturas);
+    pellizco(x, y, 80, 260, { quieto: 200 });
+    assert.ok(Math.abs(13 / c.actual.dist - 3.25 ** GANANCIA) < 0.9, `${13 / c.actual.dist}`);
+    m.mano.soltar();
+    // Aviso por aviso, ningún paso acerca más de una cuarta parte.
+    const t = telefono(VALLE_CEL, pantalla, alturas);
+    t.m.manda('pointerdown', 1, x - 40, y); t.m.manda('pointerdown', 2, x + 40, y);
+    let antes = t.c.actual.dist;
+    for (let i = 1; i <= 30; i += 1) for (const [id, s] of [[1, -1], [2, 1]]) { t.m.manda('pointermove', id, x + s * (40 + 3 * i), y); assert.ok(antes / t.c.actual.dist < 1.25); antes = t.c.actual.dist; }
+    t.m.mano.soltar();
+  }
+});
+
+test('dos dedos que suben de más no dejan solo cielo: la inclinación para en el horizonte y vuelve igual', () => {
+  const alturas = relieveReal();
+  for (const pantalla of CELULARES) {
+    const { c, m, cuadros } = telefono(VALLE_CEL, pantalla, alturas);
+    const juntos = (y0, y1) => {
+      m.manda('pointerdown', 1, 130, y0); m.manda('pointerdown', 2, 260, y0);
+      for (let i = 1; i <= 15; i += 1) { const y = y0 + ((y1 - y0) * i) / 15; m.manda('pointermove', 1, 130, y); m.manda('pointermove', 2, 260, y); cuadros(1); }
+      m.manda('pointerup', 1, 130, y1); m.manda('pointerup', 2, 260, y1); cuadros(30);
+    };
+    juntos(520, 220); juntos(520, 220);
+    assert.ok(c.actual.incl >= 13.9 && c.actual.incl < 15, `subiendo quedó en ${c.actual.incl}`);
+    juntos(220, 520);
+    assert.ok(c.actual.incl > 40, `bajando quedó en ${c.actual.incl}`);
+    m.mano.soltar();
+  }
+});
+
+test('del valle a la cuadra: dos pellizcos o tres dobles toques, y el lugar entre los dedos no se corre más de 12 puntos', () => {
+  const alturas = relieveReal();
+  for (const pantalla of CELULARES) for (const [fx, fy] of [[0.5, 0.55], [0.35, 0.6], [0.6, 0.5]]) {
+    const [x, y] = [pantalla[0] * fx, pantalla[1] * fy];
+    const rot = `${pantalla[0]} en ${fx},${fy}`;
+    const a = telefono(VALLE_CEL, pantalla, alturas);
+    const corre = Math.max(a.pellizco(x, y, 80, 260), a.pellizco(x, y, 80, 260));
+    assert.ok(a.c.actual.dist <= 0.5, `dos pellizcos, ${rot}: ${a.c.actual.dist}`);
+    assert.ok(corre <= 12, `se corre ${corre}, ${rot}`);
+    a.m.mano.soltar();
+    const b = telefono(VALLE_CEL, pantalla, alturas);
+    const q = b.c.sueloEn(x, y);
+    for (let i = 0; i < 3; i += 1) b.doble(x, y);
+    assert.ok(b.c.actual.dist <= 0.5, `tres dobles toques, ${rot}: ${b.c.actual.dist}`);
+    assert.ok(lejosDe(b.c, q, x, y) <= 12, `doble toque, se corre ${lejosDe(b.c, q, x, y)}, ${rot}`);
+    b.m.mano.soltar();
+  }
+});
+
+test('un dedo: doble toque sin levantar y bajar acerca sobre ese lugar; subir aleja; no elige ningún punto', async () => {
+  const alturas = relieveReal();
+  const { c, m } = telefono(VALLE_CEL, CELULARES[0], alturas);
+  const [x, y] = [195, 440];
+  const q = c.sueloEn(x, y);
+  const lupa = (dy) => {
+    m.manda('pointerdown', 1, x, y); m.manda('pointerup', 1, x, y); m.pausa(100); m.manda('pointerdown', 1, x, y);
+    for (let i = 1; i <= 20; i += 1) m.manda('pointermove', 1, x, y + (dy * i) / 20);
+    m.manda('pointerup', 1, x, y + dy);
+    m.pausa(500);
+  };
+  lupa(160);
+  const cerca = c.actual.dist;
+  assert.ok(13 / cerca > 4 && lejosDe(c, q, x, y) <= 12, `${13 / cerca}`);
+  lupa(-160);
+  assert.ok(c.actual.dist / cerca > 4);
+  await dormir(340);
+  assert.ok(!m.que().includes('tocar'));
+  m.mano.soltar();
+});
+
+test('página agrandada por la persona: el mapa le deja los dedos al navegador hasta que vuelve a su tamaño', () => {
+  const m = mesa('completo');
+  m.mano.modo('libre');
+  assert.equal(m.lienzo.style.touchAction, 'auto');
+  assert.equal(m.manda('touchmove', 0, 0, 0, { touches: [{}, {}] }).defaultPrevented, false);
+  m.manda('pointerdown', 1, 100, 100); m.manda('pointermove', 1, 160, 100);
+  assert.deepEqual(m.que(), []);
+  m.mano.soltar();
 });

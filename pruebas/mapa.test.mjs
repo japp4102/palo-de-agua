@@ -80,7 +80,7 @@ test('las notas del buscador pasan al inglés y los nombres no cambian', () => {
 });
 
 const html = leer('docs/index.html');
-const codigo = ['app.js', 'portada.js'].map((f) => leer(`docs/${f}`)).join('\n');
+const codigo = ['app.js', 'portada.js', 'hoja.js', 'simbolos.js'].map((f) => leer(`docs/${f}`)).join('\n');
 
 test('página: cada id que busca el código existe, y ninguno se repite', () => {
   const ids = [...html.matchAll(/\sid="([\w-]+)"/g)].map((m) => m[1]);
@@ -98,13 +98,11 @@ test('página: cada texto que se usa existe en los dos idiomas', () => {
   assert.deepEqual(faltan.filter((k) => !DATOS.has(k)), []);
 });
 
-test('controles: el panel trae su propio botón de cerrar, a la vista en el celular y en los dos idiomas', () => {
-  const portada = leer('docs/portada.js');
-  const panel = portada.slice(portada.indexOf('function pintarControles()'), portada.indexOf('function pintarPlano()'));
-  assert.match(panel, /pintar\(\$\('controles'\),\s*(?:\/\/[^\n]*\s*)?h\('div', \{ clase: 'controles-cabeza' \}.*boton\('cerrar-controles', x\.cerrarControles, cerrarControles\)/);
-  assert.match(portada, /function cerrarControles\(\) \{\s*abrirControles\(false\);\s*\$\(explorando \? 'm-capas' : 'abrir-controles'\)\.focus/);
-  const angosto = leer('docs/estilo.css').split('@media (max-width: 1079px) {')[1].split('\n}')[0];
-  assert.match(angosto, /\.controles-cabeza \{ display: flex;[^}]*position: sticky; top: 0;[^}]*background: var\(--color-surface-primary\)/);
+test('controles: el panel trae su propio botón de cerrar y el de la guía, siempre a la vista y en los dos idiomas', () => {
+  const cabeza = /class="controles-cabeza">([\s\S]*?)<\/div>/.exec(html)[1];
+  assert.match(cabeza, /id="t-controles"[\s\S]*id="abrir-guia"[\s\S]*id="cerrar-controles"/);
+  assert.match(leer('docs/portada.js'), /function cerrarControles\(\) \{\s*abrirControles\(false\);\s*\$\('m-capas'\)\.focus/);
+  assert.match(leer('docs/estilo.css'), /\.controles-cabeza \{ display: flex;[^}]*position: sticky; top: 0;[^}]*background: var\(--color-surface-primary\)/);
   assert.deepEqual([T.es.cerrarControles, T.en.cerrarControles], ['Cerrar', 'Close']);
 });
 
@@ -135,18 +133,37 @@ test('siempre a la vista: el aviso oficial, la línea 123 y los créditos', () =
   assert.match(codigo, /openstreetmap\.org\/copyright/);
 });
 
-test('explorar el mapa: la lista deja libre el crédito, el Metro dice que es horario y los controles respetan la muesca', () => {
+test('mapa en el celular: la lista deja libre el crédito, el Metro dice que es horario y el panel respeta la muesca', () => {
   const css = leer('docs/estilo.css');
-  const listas = css.match(/html\[data-mapa='3d'\](?:\[data-explorar\])? \.sugerencias \{[^}]*\}/g);
-  assert.equal(listas.length, 2);
-  for (const r of listas) assert.match(r, /top: calc\([^;]*var\(--credito/);
+  const listas = css.match(/html\[data-mapa='3d'\]\[data-app\] \.sugerencias \{[^}]*\}/g);
+  assert.equal(listas.length, 1);
+  assert.match(listas[0], /top: calc\([^;]*var\(--credito/);
   assert.match(leer('docs/portada.js'), /setProperty\('--credito'/);
-  const controles = css.match(/\.controles \{ position: fixed;[^}]*\}/g);
-  assert.equal(controles.length, 2);
-  for (const r of controles) for (const lado of ['left', 'right']) assert.ok(r.includes(`env(safe-area-inset-${lado})`), lado);
+  const paneles = css.match(/\.controles \{ position: fixed;[^}]*\}/g);
+  assert.equal(paneles.length, 1);
+  for (const lado of ['left', 'right', 'bottom']) assert.ok(paneles[0].includes(`env(safe-area-inset-${lado})`), lado);
   assert.match(html, /id="credito-mapa"[\s\S]*?id="credito-metro"[^>]*data-t="metroCorto"[\s\S]*?<\/p>/);
   assert.match(T.es.metroCorto, /horario programado/);
   assert.match(T.en.metroCorto, /scheduled/);
+});
+
+test('mapa en el celular: tocar el crédito no abre otra página, y el enlace sigue en los créditos de la hoja', () => {
+  assert.match(leer('docs/estilo.css'), /@media \(pointer: coarse\) \{ html\[data-app\] \.credito-mapa \{ pointer-events: none; \} \}/);
+  assert.match(leer('docs/app.js'), /enlace\('https:\/\/www\.openstreetmap\.org\/copyright'/);
+});
+
+test('buscador en el celular: con el teclado abierto la lista termina encima de él, y "¿Es aquí?" cambia de idioma', () => {
+  assert.match(leer('docs/estilo.css'), /\.sugerencias \{[^}]*max-height: max\([^;]*var\(--a-la-vista, 100dvh\)/);
+  assert.match(leer('docs/portada.js'), /setProperty\('--a-la-vista'/);
+  assert.match(leer('docs/app.js'), /pintarFijos\(\); if \(\$\('no-es-aqui'\)\) preguntarSiEs\(\);/);
+});
+
+test('guía: nunca esconde las opciones ni los errores del buscador, y se quita al buscar', () => {
+  const portada = leer('docs/portada.js');
+  const css = leer('docs/estilo.css');
+  assert.match(portada, /!guiaVista\(\) && !\$\('buscar'\)\.contains\(document\.activeElement\)/);
+  for (const e of ['focusin', 'submit']) assert.match(portada, new RegExp(`\\$\\('buscar'\\)\\.addEventListener\\('${e}'[^\\n]*abrirGuia\\(false\\)`));
+  for (const regla of css.match(/^.*\.guia:not\(\[hidden\]\)\) \.buscar-estado.*$/gm)) assert.match(regla, /\.buscar-estado:has\(\.confirmar\)/);
 });
 
 test('la respuesta no promete minutos ni dirección', () => {

@@ -3,7 +3,6 @@ const hora = (ms, idioma) => new Date(ms).toLocaleTimeString(idioma === 'en' ? '
 const TEXTOS = {
   es: {
     simulada: 'Tormenta simulada',
-    sol: 'Sol', luna: (p) => `Luna ${p} %`,
     rayo: (ms, min) => `Rayo a las ${hora(ms, 'es')}, hace ${min} min`,
     rayoCorto: (min) => `${min} min`,
     rol: 'mapa en 3D',
@@ -14,7 +13,6 @@ const TEXTOS = {
   },
   en: {
     simulada: 'Simulated storm',
-    sol: 'Sun', luna: (p) => `Moon ${p}%`,
     rayo: (ms, min) => `Lightning at ${hora(ms, 'en')}, ${min} min ago`,
     rayoCorto: (min) => `${min} min`,
     rol: '3D map',
