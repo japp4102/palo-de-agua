@@ -139,21 +139,26 @@ export function crearEscena(lienzo, opciones = {}) {
   }
 
   // --- tamaño y calidad ---
-  const nivel = () => NIVELES[gobernador.nivel];
-  function medir() {
+  const nivel = () => gobernador.detalle;
+  let nitido = false; // cámara detenida y lienzo a toda resolución
+  let asentado = false; // terminó de cargar: desde aquí se juzga la velocidad
+  let listoEn = 0;
+  let movidaEn = 0;
+  let mirada = '';
+  function medir() { redimensionar(); tocarCuadro(); }
+  function redimensionar() {
     const r = lienzo.getBoundingClientRect();
     W = Math.max(1, Math.round(r.width));
     H = Math.max(1, Math.round(r.height));
     Object.assign(capa2d.style, { left: `${lienzo.offsetLeft}px`, top: `${lienzo.offsetTop}px`, width: `${W}px`, height: `${H}px` });
     if (gobernador) {
-      const d = escala(gobernador.nivel, W, H, window.devicePixelRatio || 1, gobernador.ajuste);
+      const d = gobernador.escala(W, H, window.devicePixelRatio || 1, nitido, g.gl.getParameter(g.gl.SAMPLES));
       const [w, h] = [Math.round(W * d), Math.round(H * d)];
       if (lienzo.width !== w || lienzo.height !== h) { lienzo.width = w; lienzo.height = h; }
-      const d2 = Math.min(window.devicePixelRatio || 1, gobernador.nivel === 'liviana' ? 1.5 : 2);
+      const d2 = gobernador.escalaNombres(W, H, window.devicePixelRatio || 1);
       const [w2, h2] = [Math.round(W * d2), Math.round(H * d2)];
       if (capa2d.width !== w2 || capa2d.height !== h2) { capa2d.width = w2; capa2d.height = h2; }
     }
-    tocarCuadro();
   }
   const libre = () => ({ x: margen.izquierda + 6, y: margen.arriba + 6, ancho: Math.max(60, W - margen.izquierda - margen.derecha - 12), alto: Math.max(60, H - margen.arriba - margen.abajo - 12) });
 
@@ -185,7 +190,7 @@ export function crearEscena(lienzo, opciones = {}) {
     }
     const movio = quieto ? (camara.saltar(), false) : camara.paso(paso);
     if (movio) activoHasta = Math.max(activoHasta, ms + 1500);
-    if (!quieto && ms < activoHasta) gobernador.medir(dt, op.calidad === 'auto');
+    nitidez(ms, dt, tope);
 
     const meta = datosVigentes() ? 1 : 0;
     velo = quieto ? meta : velo + limitar(meta - velo, -paso * 2.5, paso * 2.5);
@@ -197,7 +202,27 @@ export function crearEscena(lienzo, opciones = {}) {
     }
     sucio = false;
     // Con la escena quieta solo se vuelve a pintar si algo cambia o faltan edificios por llegar.
-    if (!quieto || casas.pendientes || vias.pendientes || metro.pendientes || dibujo.arboles.pendientes) { if (quieto) sucio = true; animacion = requestAnimationFrame(cuadro); }
+    const faltan = casas.pendientes || vias.pendientes || metro.pendientes || dibujo.arboles.pendientes;
+    if (!quieto || faltan || (!nitido && !gobernador.sinNitidez && (asentado || (listo && conDetalle)))) { if (quieto && faltan) sucio = true; animacion = requestAnimationFrame(cuadro); }
+  }
+
+  /** Mide la velocidad y, con la cámara detenida, sube la resolución del lienzo (solo cambia al parar y al moverse). */
+  function nitidez(ms, dt, tope) {
+    const c = camara.actual;
+    const ahoraMira = `${c.lat} ${c.lon} ${c.dist} ${c.giro} ${c.incl}`;
+    if (ahoraMira !== mirada) { mirada = ahoraMira; movidaEn = ms; }
+    if (listo && !asentado) {
+      listoEn ||= ms;
+      // Con señal mala pueden quedar pedidos colgados: a los 30 s se juzga de todos modos.
+      asentado = (conDetalle && !casas.pendientes && !vias.pendientes && !metro.pendientes && !dibujo.arboles.pendientes) || ms - listoEn > 30000;
+    }
+    gobernador.descansar(dt);
+    const antes = nitido;
+    nitido = asentado && !gobernador.sinNitidez && ms - movidaEn > 350;
+    if (nitido !== antes) { redimensionar(); sucio = true; return; } // el cuadro del cambio no se mide
+    if (quieto) return;
+    if (nitido) gobernador.medirQuieto(dt, Math.max(tope, 1 / 30));
+    else if (ms < activoHasta) gobernador.medir(dt, op.calidad === 'auto', !asentado);
   }
 
   function pintar(dt) {
@@ -418,7 +443,7 @@ export function crearEscena(lienzo, opciones = {}) {
       const inicial = NIVELES[op.calidad] ? op.calidad : nivelInicial({
         tactil: matchMedia('(pointer: coarse)').matches, nucleos: navigator.hardwareConcurrency, memoria: navigator.deviceMemory, dibujante: g.dibujante(),
       });
-      gobernador = crearGobernador(inicial, medir);
+      gobernador = crearGobernador(inicial, medir, g.dibujante());
       dibujo = crearDibujo(g, terreno);
       casas = crearEdificios(g, base, fin.signal);
       vias = crearVias(g, base, fin.signal);
