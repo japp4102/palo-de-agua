@@ -51,8 +51,9 @@ void main(){
   // verticales se pintan siempre: ahí el sentido de la normal es ruido y salían punteadas.
   if(m.x>1.5&&m.x<2.5&&abs(n.y)>.08&&dot(n.y<0.?-n:n,v)>0.)discard;
   if(dot(n,v)>0.)n=-n;
-  float grano=N(p.xz*90.),mancha=N(p.xz*14.+3.),so=texture(tSombra,uvR(p.xz)).r*viaNube(p),k=m.x,ciudad=texture(tFormas,uvR(p.xz)).a;
+  float grano=0.,mancha=0.,so=texture(tSombra,uvR(p.xz)).r*viaNube(p),k=m.x,ciudad=texture(tFormas,uvR(p.xz)).a;
   float lat=q.x,largo=q.y*1000.,hw=q.z,t=q.w;
+  if(k>1.5){grano=N(p.xz*90.);mancha=N(p.xz*14.+3.);}
   vec3 pasto=mix(vec3(.130,.225,.085),vec3(.250,.325,.130),mancha)*(.74+.52*grano),b;
   if(k<1.5){
     // La misma función de la calle pintada (vias3d-glsl.js). t: 1 en la punta que sigue pintada, sin líneas en el cruce.

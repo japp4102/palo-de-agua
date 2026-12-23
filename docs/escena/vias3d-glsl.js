@@ -37,7 +37,7 @@ bool v3dEnLaVia(vec2 p){
  */
 export const VIA = `
 // Sombra de las nubes que sí están en el campo.
-float viaNube(vec3 p){vec2 q=p.xz+uLuz.xz*(BASE-p.y)/max(uLuz.y,.22);float cob=campo(q).b*uCapa.x;
+float viaNube(vec3 p){vec2 q=p.xz+uLuz.xz*(BASE-p.y)/max(uLuz.y,.22);float cob=campo(q).b*uCapa.x;if(cob<.01)return 1.;
   return 1.-.62*smoothstep(1.-cob,1.-cob+.42,F(q*.55+vec2(uT*.012,uT*.004))*1.5-.25)*step(.01,cob);}
 float viaRaya(float d,float ancho,float px){return clamp((ancho-d)/px+.5,0.,1.)*min(1.,ancho*2./px);}
 // lat: del eje hacia la derecha; hw: media calzada; filo: del borde de la calzada hacia adentro, con su punto fpx; una: un solo
@@ -55,8 +55,9 @@ vec3 viaColor(vec2 p,float ds,float lat,float hw,float px,float filo,float fpx,f
   return mix(b,vec3(.80,.74,.60),smoothstep(3.,9.,ds)*.85*mayor);}
 // La luz de una vía va como si fuera plana: así el tono no cambia entre la pintada, que sigue el relieve, y la construida.
 vec3 viaLuz(vec3 b,vec2 p,float ds,float so,float peso){
+  vec3 c=b*(uLuzColor*max(uLuz.y*.8+.2,0.)*so+uAmbiente);if(uNoche<.001)return c;
   float g=N(p*90.),ciudad=smoothstep(.03,.22,texture(tFormas,uvR(p)).a);
-  return b*(uLuzColor*max(uLuz.y*.8+.2,0.)*so+uAmbiente)+uNoche*vec3(1.,.63,.29)*mix((.10+.24*ciudad)*(.7+.6*g)*mix(.5,1.,peso),1.5*mix(.22,1.,ciudad)*pow(peso,1.2),smoothstep(3.,14.,ds));}
+  return c+uNoche*vec3(1.,.63,.29)*mix((.10+.24*ciudad)*(.7+.6*g)*mix(.5,1.,peso),1.5*mix(.22,1.,ciudad)*pow(peso,1.2),smoothstep(3.,14.,ds));}
 `;
 const FILO = `int i=int(g.y+.5);clase=float(i&7);marca=i;float hw=g.x,bm=clase<.5?1.8:clase<1.5?1.:.7,riel=step(6.5,clase);
   float fuera=hw*${(1 + ENSANCHE).toFixed(2)}+bm,k=riel>.5?1.:fuera/(hw+bm),r=riel>.5?9.:hw*k;`;
