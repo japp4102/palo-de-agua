@@ -7,8 +7,8 @@
 // calcula contra la malla que se está dibujando, así que sirve en las tres calidades. En el borde de la ventana todo se
 // acuesta sobre el suelo para que el paso a las calles pintadas sea gradual.
 //
-// Trincheras: donde el suelo dibujado queda muy por encima de la calzada (6 m; troncales 10 m) y no hay túnel, la vía no va
-// en 3D ni abre el suelo: queda la calle pintada (salvo la entrada corta a una boca de túnel). El tramo pintado se alarga, se traga los pedazos 3D cortos y la vía se
+// Trincheras: donde el suelo dibujado queda muy por encima de la calzada (6 m; troncales 10 m) y no hay túnel, la vía no
+// abre el suelo: la calzada queda acostada sobre el terreno (salvo la entrada corta a una boca de túnel). El tramo pintado se alarga, se traga los pedazos 3D cortos y la vía se
 // acuesta sobre el suelo antes de llegar a él. Detrás de todo hueco va además una red de tierra (v3dRed): nunca se ve cielo.
 import { EXAGERACION, RELIEVE, aLat, aLon } from './geo.js';
 import { pedir as traer } from './pedir.js';
@@ -26,6 +26,7 @@ const [CALZADA, BERMA, CORTE, LLENO, CONCRETO, BARANDA, BOCA] = [0, 1, 2, 3, 4, 
 const CARA = 1.2; // m: donde la ladera es tan empinada que el talud nunca sale, cara de roca pegada a la vía
 const QUIEBRE = 0.8; // m: lo más que puede salir de más un talud por cada metro de vía; así no salta entre secciones
 const CELDA = 0.04; // km de cada celda para saber si otra vía está al lado
+const HONDO_GRUESO = [5, 4]; // lo mismo en las mallas media y liviana: su suelo pasa por encima de vías que en la realidad van a ras
 const HONDO = [10, 6]; // m de suelo sobre la calzada a partir de los cuales no va en 3D: troncales y las demás
 const ALARGA = 0.04; // km que el tramo pintado se alarga a cada lado
 const SUELTO = 0.12; // km: un pedazo 3D más corto que esto junto a lo pintado también queda pintado
@@ -154,7 +155,7 @@ export function repartir(tira, paso) {
  * {s, pintado, acostado} (acostado: 1 = la vía va pegada al suelo, 0 = en su cota). Mira también las tiras de `contexto`
  * (los cuadros vecinos), para que el paso siga de una tira a la otra, pero solo anota las de `tiras`.
  */
-export function pintados(tiras, { suelo, contexto = [] }) {
+export function pintados(tiras, { suelo, contexto = [], limites = HONDO }) {
   const nodos = []; const rejilla = new Map(); const extremos = [];
   const llave = (i, j) => i * 1000003 + j;
   const une = (a, b, largo) => { a.vec.push([b, largo]); b.vec.push([a, largo]); };
@@ -173,7 +174,7 @@ export function pintados(tiras, { suelo, contexto = [] }) {
     for (let i = 0; i + 1 < p.length; i += 1) {
       if (p[i].f & TUNEL) { p[i].tunel = p[i + 1].tunel = true; continue; }
       une(p[i], p[i + 1], p[i + 1].s - p[i].s);
-      for (const n of [p[i], p[i + 1]]) if (n.alto > HONDO[Math.min(1, n.f >> 5)]) n.hondo = true;
+      for (const n of [p[i], p[i + 1]]) if (n.alto > limites[Math.min(1, n.f >> 5)]) n.hondo = true;
     }
     extremos.push(p[0], p.at(-1));
     return p;
@@ -255,10 +256,10 @@ export function estadoEn(tira, s) {
  * Arma los triángulos de un cuadro. Devuelve { datos, corte, visibles, borra, sombra }: en el búfer van seguidos lo que
  * recorta el suelo, lo que solo se ve, la franja que borra la calle pintada, la sombra de los puentes, la franja sin
  * árboles y el hueco. suelo(x, z): altura del terreno dibujado. otra(x, z, mia, s): cota de otra vía en ese punto, o null.
- * contexto: tiras de los cuadros vecinos (ver pintados). Los tramos pintados no dejan ningún triángulo.
+ * contexto: tiras de los cuadros vecinos (ver pintados). Los tramos hondos dejan solo la calzada acostada: no abren el suelo.
  */
-export function armar(tiras, bocas, { paso, berma, clases = 6, suelo, otra = () => null, contexto = [] }) {
-  pintados(tiras, { suelo, contexto });
+export function armar(tiras, bocas, { paso, berma, clases = 6, suelo, otra = () => null, contexto = [], limites = HONDO }) {
+  pintados(tiras, { suelo, contexto, limites });
   const partes = { corte: [], resto: [], borra: [], sombra: [], limpia: [], hueco: [] };
   const punto = (arr, q, kind, o = {}) => arr.push(q[0], q[1], q[2], o.g ?? q[1], o.u ?? 0, o.s ?? 0, o.hw ?? 0, kind, o.via ?? 0, o.hondo ?? 0, o.t ?? 0, o.lat?.[0] ?? 0, o.lat?.[1] ?? 0, o.ancha ? 1 : 0, o.acostado ?? 0);
   // Cuatro esquinas: a y b en una sección, c y d en la siguiente.
@@ -327,9 +328,31 @@ export function armar(tiras, bocas, { paso, berma, clases = 6, suelo, otra = () 
       });
     }
 
+    const franja = (arr, S, T, m, y) => {
+      const l = (R, k) => [R.q.x + (R.q.nx * k * (R.hw + R.bm + m)) / 1000, y, R.q.z + (R.q.nz * k * (R.hw + R.bm + m)) / 1000];
+      cara(arr, l(S, -1), l(S, 1), l(T, -1), l(T, 1), 0);
+    };
+    // Un tramo hondo no abre el suelo: la calzada va acostada sobre el terreno, en trozos cortos para seguirlo. No se deja
+    // solo a la calle pintada, porque muchas vías no la tienen y se verían cortadas.
+    const acostada = (A, B) => {
+      const n = Math.max(1, Math.ceil(((B.q.s - A.q.s) * 1000) / 6));
+      const fila = (u) => {
+        const m = (c) => A.q[c] + (B.q[c] - A.q[c]) * u; const ancho = A.hw + A.bm + (B.hw + B.bm - A.hw - A.bm) * u;
+        return [-1, 0, 1].map((l) => {
+          const x = m('x') + (m('nx') * l * ancho) / 1000; const z = m('z') + (m('nz') * l * ancho) / 1000; const g = suelo(x, z) + 0.5 * M;
+          return [[x, g, z], { g, acostado: 1, u: l * ancho, s: m('s'), hw: A.hw + (B.hw - A.hw) * u, via: A.via, hondo: A.clase, lat: [m('nx') * l, m('nz') * l], ancha: l !== 0 }];
+        });
+      };
+      for (let k = 0; k < n; k += 1) {
+        const f = fila(k / n); const t = fila((k + 1) / n);
+        for (const l of [0, 2]) cara(partes.resto, f[1][0], f[l][0], t[1][0], t[l][0], CALZADA, f[1][1], f[l][1], t[1][1], t[l][1]);
+      }
+      franja(partes.borra, A, B, 6, 0); franja(partes.limpia, A, B, 2, 0); // sin calle doble ni árboles encima
+    };
     for (let i = 0; i + 1 < secciones.length; i += 1) {
       const A = secciones[i]; const B = secciones[i + 1];
-      if (A.q.f & TUNEL || estadoEn(tira, (A.q.s + B.q.s) / 2).pintado) continue;
+      if (A.q.f & TUNEL) continue;
+      if (estadoEn(tira, (A.q.s + B.q.s) / 2).pintado) { acostada(A, B); continue; }
       const puente = A.q.f & PUENTE;
       const gs = (q) => suelo(q[0], q[2]);
       const de = (S, L, q, extra = {}) => ({ g: gs(q), acostado: S.acostado, s: S.q.s, hw: S.hw, via: S.via, hondo: S.clase, lat: [S.q.nx * L, S.q.nz * L], ...extra });
@@ -391,10 +414,6 @@ export function armar(tiras, bocas, { paso, berma, clases = 6, suelo, otra = () 
           }
         }
       }
-      const franja = (arr, S, T, m, y) => {
-        const l = (R, k) => [R.q.x + (R.q.nx * k * (R.hw + R.bm + m)) / 1000, y, R.q.z + (R.q.nz * k * (R.hw + R.bm + m)) / 1000];
-        cara(arr, l(S, -1), l(S, 1), l(T, -1), l(T, 1), 0);
-      };
       franja(partes.borra, A, B, 6, 0);
       if (puente) { franja(partes.sombra, A, B, 0.5, 0); franja(partes.limpia, A, B, 13, 0); } // sin árboles que tapen las pilas
     }
@@ -545,7 +564,7 @@ export function crearVias3d(g, base, cancelar, terreno) {
   const porArmar = (c, salto, paso) => !c.malla || c.salto !== salto || c.paso !== paso || vecinosDe(c).some((q) => q.tiras && !c.con.has(q.clave));
   function mallaDe(c, salto, paso) {
     const con = vecinosDe(c).filter((q) => q.tiras);
-    const b = armar(c.tiras, c.bocas, { paso, berma: indice.berma, suelo: (x, z) => terreno.enMalla(x, z), otra, contexto: con.flatMap((q) => q.tiras) });
+    const b = armar(c.tiras, c.bocas, { paso, berma: indice.berma, suelo: (x, z) => terreno.enMalla(x, z), otra, contexto: con.flatMap((q) => q.tiras), limites: salto > 1 ? HONDO_GRUESO : HONDO });
     c.con = new Set(con.map((q) => q.clave));
     soltar(c);
     const buf = g.buffer(b.datos); const paso4 = FLOTANTES * 4;

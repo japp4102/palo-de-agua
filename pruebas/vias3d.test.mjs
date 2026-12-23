@@ -398,12 +398,23 @@ const via = (desde, hasta, f = 2 << 5) => { const n = Math.round((hasta - desde)
 const lomo = (cerro, a, b, fuera = 0) => (x) => Y + metros(x >= a && x <= b ? cerro : fuera);
 const arma = (tiras, suelo, extra = {}) => armar(tiras, [], { paso: 0.012, berma: [1.8, 1.8, 1.8], suelo, ...extra });
 
-test('trinchera: con más de 6 m de suelo encima (10 en troncal) la vía no va en 3D ni abre el suelo ni apaga la calle', () => {
-  const m = arma([via(0, 0.3)], () => Y + metros(8));
-  for (const k of ['visibles', 'corte', 'borra', 'sombra', 'limpia', 'hueco']) assert.equal(m[k], 0, k);
-  assert.ok(arma([via(0, 0.3)], () => Y + metros(5)).visibles > 0, '5 m: sigue en 3D');
-  assert.ok(arma([via(0, 0.3, 0)], () => Y + metros(8)).visibles > 0, 'troncal con 8 m: sigue en 3D');
-  assert.equal(arma([via(0, 0.3, 0)], () => Y + metros(11)).visibles, 0, 'troncal con 11 m');
+test('trinchera: con más de 6 m de suelo encima (10 en troncal) la vía no abre el suelo y la calzada queda acostada, sin cortarse', () => {
+  const suelo = () => Y + metros(8);
+  const m = arma([via(0, 0.3)], suelo);
+  for (const k of ['corte', 'sombra', 'hueco']) assert.equal(m[k], 0, k);
+  // La calzada va de punta a punta, pegada al terreno y sin taludes.
+  let [desde, hasta] = [Infinity, -Infinity];
+  for (let o = 0; o < m.visibles * 15; o += 15) {
+    assert.equal(m.datos[o + 7], 0, 'solo calzada');
+    assert.ok(Math.abs(m.datos[o + 1] - suelo()) <= metros(0.6), 'a ras del suelo');
+    desde = Math.min(desde, m.datos[o]); hasta = Math.max(hasta, m.datos[o]);
+  }
+  assert.ok(Math.abs(hasta - desde - 0.3) < 1e-3, `cubre ${hasta - desde} km`);
+  assert.ok(m.borra > 0 && m.limpia > 0, 'sin calle doble ni árboles encima');
+  assert.ok(arma([via(0, 0.3)], () => Y + metros(5)).corte > 0, '5 m: sigue en su cota');
+  assert.equal(arma([via(0, 0.3)], () => Y + metros(5), { limites: [5, 4] }).corte, 0, 'en las mallas gruesas, 4 m');
+  assert.ok(arma([via(0, 0.3, 0)], suelo).corte > 0, 'troncal con 8 m: sigue en su cota');
+  assert.equal(arma([via(0, 0.3, 0)], () => Y + metros(11)).corte, 0, 'troncal con 11 m');
 });
 
 test('trinchera: lo pintado se alarga 40 m, la vía llega acostada y se traga los pedazos de menos de 120 m, aunque cambie de tira', () => {
