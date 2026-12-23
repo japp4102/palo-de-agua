@@ -133,7 +133,7 @@ in vec3 p;in vec3 sube;out vec4 o;uniform sampler2D tFina,tAmplia,tVerde,tValle,
 ${V3D_SUELO}
 void main(){
   vec2 t=uvR(p.xz);vec4 g=texture(tFormas,t);vec3 n;n.xz=g.xy*2.-1.;n.y=sqrt(max(.02,1.-dot(n.xz,n.xz)));
-  n=normalize(vec3(n.xz-sube.xy*n.y,n.y)); // donde el suelo se afinó, se inclina lo que se movió
+  vec2 cae0=n.xz-sube.xy*n.y;n=normalize(vec3(cae0.x,n.y,cae0.y)); // donde el suelo se afinó, se inclina lo que se movió
   vec3 v=p-uOjo;float ds=length(v),z=p.y/1.75,cerca=1.-smoothstep(4.,16.,ds);
   float grano=F(p.xz*7.),mancha=F(p.xz*1.3+3.);
   // Sombra de las montañas (precalculada) y de las nubes que sí están en el campo.

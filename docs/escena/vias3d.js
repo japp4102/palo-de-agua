@@ -9,7 +9,7 @@ import { EXAGERACION, RELIEVE, aLat, aLon } from './geo.js';
 import { pedir as traer } from './pedir.js';
 import { visor } from './relieve.js';
 import { PROGRAMAS, TROZOS } from './sombreadores.js';
-import { ENSANCHE, LADO, afinar, naturalEn, repartir, tramosDe } from './suelo.js';
+import { ENSANCHE, LADO, afinar, naturalEn, repartir } from './suelo.js';
 
 export { repartir };
 
@@ -360,7 +360,7 @@ export function crearVias3d(g, base, cancelar, terreno) {
     const f = afinar(mapa, salto, p.ci, p.cj, tiras, indice.berma);
     Object.assign(p, { hecha: true, salto, mapa, paso, centro: [x0 + lx / 2, 3, z0 + lz / 2], radio: Math.hypot(lx, lz) / 2 + 2.6 });
     if (!f) return;
-    const b = armar(tiras, bocas, { paso, berma: indice.berma, suelo: f.en, malla: (x, z) => terreno.enMalla(x, z), natural: (x, z) => naturalEn(mapa, x, z), tramos: (t) => tramosDe(t, mapa), dentro, libre });
+    const b = armar(tiras, bocas, { paso, berma: indice.berma, suelo: f.en, malla: (x, z) => terreno.enMalla(x, z), natural: (x, z) => naturalEn(mapa, x, z), tramos: f.tramos, dentro, libre });
     if (f.indices.length) {
       const [vb, ib] = [g.buffer(f.vertices), g.buffer(f.indices, gl.ELEMENT_ARRAY_BUFFER)];
       p.suelo = { v: g.malla([[0, vb, 2, gl.FLOAT, false, 28, 0], [1, vb, 4, gl.FLOAT, false, 28, 8], [2, vb, 1, gl.FLOAT, false, 28, 24]], ib), b: [vb, ib], n: f.indices.length };

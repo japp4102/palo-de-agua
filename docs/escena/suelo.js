@@ -19,6 +19,8 @@ const ANILLO = [45, 120]; // m del eje entre los que el relieve fino pasa a la m
 const HONDONADA = 3.5; // m de rasante sobre el suelo desde los que va puente bajo y no relleno
 const ESTRIBO = 1.5; // m: el puente empieza y termina donde la vía ya casi toca el suelo
 const PUENTE_MIN = 0.02; // km
+const RAMPA = 0.15; // pendiente con que el suelo sube a buscar la punta suelta de una vía (ahí sigue la calle pintada)
+const SUELTA = 0.025; // km de esa punta que van en relleno y no en puente
 const LADERA = 12; // m de desnivel en 100 m a la redonda: menos es terreno plano, y ahí va relleno
 
 /** Reparte puntos intermedios cada `paso` km y les pone rumbo, distancia recorrida y bandera del tramo. */
@@ -66,10 +68,12 @@ export const naturalEn = (mapa, x, z) => { const [a, b] = aPunto(mapa, x, z); re
 /**
  * Parte cada tira en tramos { s0, s1, modo } (modo: 0 vía, PUENTE o TUNEL). Además de los puentes del dato, una hondonada de
  * montaña donde la rasante queda a más de HONDONADA del suelo va en puente bajo. Se decide contra el relieve fino, para que
- * las tres calidades tengan los mismos puentes.
+ * las tres calidades tengan los mismos puentes. sueltas: 1 si nada sigue en su comienzo, 2 si nada sigue en su final; ahí el
+ * puente se cambia por relleno, para que la vía llegue al suelo y no quede en el aire.
  */
-export function tramosDe(tira, mapa) {
-  if (tira.tramos?.mapa === mapa) return tira.tramos.lista;
+export function tramosDe(tira, mapa, sueltas = 0) {
+  if (tira.tramos?.mapa !== mapa) tira.tramos = { mapa };
+  if (tira.tramos[sueltas]) return tira.tramos[sueltas];
   const p = []; let s = 0;
   for (let i = 0; i + 1 < tira.length; i += 1) {
     const a = tira[i]; const b = tira[i + 1]; const l = Math.hypot(b.x - a.x, b.z - a.z); const n = Math.max(1, Math.ceil(l / 0.01));
@@ -91,16 +95,19 @@ export function tramosDe(tira, mapa) {
     if (pide && (p[j]?.s ?? s) - p[i].s >= PUENTE_MIN) for (let k = i; k < j; k += 1) p[k].modo = PUENTE;
     i = j;
   }
+  const punta = Math.min(SUELTA, s / 4);
+  for (const q of p) if (q.modo === PUENTE && ((sueltas & 1 && q.s < punta) || (sueltas & 2 && q.s >= s - punta))) q.modo = 0;
   const lista = [];
   for (const q of p) { if (lista.at(-1)?.modo === q.modo) continue; if (lista.length) lista.at(-1).s1 = q.s; lista.push({ s0: q.s, s1: s, modo: q.modo }); }
-  tira.tramos = { mapa, lista };
+  tira.tramos[sueltas] = lista;
   return lista;
 }
 
 /** Los segmentos de una tira en metros desde la esquina de la caja, partidos donde cambia el modo. */
-function piezasDe(tira, mapa, berma) {
-  if (tira.piezas?.mapa === mapa) return tira.piezas.lista;
-  const tramos = tramosDe(tira, mapa); const lista = []; let s = 0; let k = 0;
+function piezasDe(tira, mapa, berma, sueltas) {
+  if (tira.piezas?.mapa !== mapa) tira.piezas = { mapa };
+  if (tira.piezas[sueltas]) return tira.piezas[sueltas];
+  const tramos = tramosDe(tira, mapa, sueltas); const lista = []; let s = 0; let k = 0;
   for (let i = 0; i + 1 < tira.length; i += 1) {
     const a = tira[i]; const b = tira[i + 1]; const l = Math.hypot(b.x - a.x, b.z - a.z); if (l < 1e-6) continue;
     const clase = Math.min(5, a.f >> 5); const alza = (6 - clase) * 0.04; const bm = Math.max(0.7, berma[clase] ?? 0);
@@ -116,8 +123,24 @@ function piezasDe(tira, mapa, berma) {
     }
     s += l;
   }
-  tira.piezas = { mapa, lista };
+  if (sueltas & 1 && lista.length) lista[0].sueltaA = true;
+  if (sueltas & 2 && lista.length) lista.at(-1).sueltaB = true;
+  tira.piezas[sueltas] = lista;
   return lista;
+}
+
+/** Las puntas de `tiras` dentro de la caja (km de la escena) que no tocan ninguna otra vía: Map de tira a 1, 2 o 3. */
+function puntasSueltas(tiras, [x0, z0, x1, z1]) {
+  const cajas = tiras.map((t) => { const c = [Infinity, Infinity, -Infinity, -Infinity]; for (const q of t) { c[0] = Math.min(c[0], q.x); c[1] = Math.min(c[1], q.z); c[2] = Math.max(c[2], q.x); c[3] = Math.max(c[3], q.z); } return c; });
+  const toca = (e, tira) => tiras.some((t, k) => {
+    const c = cajas[k]; if (t === tira || e.x < c[0] - 0.003 || e.x > c[2] + 0.003 || e.z < c[1] - 0.003 || e.z > c[3] + 0.003) return false;
+    for (let i = 0; i + 1 < t.length; i += 1) {
+      const [a, b] = [t[i], t[i + 1]]; const [dx, dz] = [b.x - a.x, b.z - a.z]; const u = Math.max(0, Math.min(1, ((e.x - a.x) * dx + (e.z - a.z) * dz) / Math.max(1e-12, dx * dx + dz * dz)));
+      if (Math.hypot(a.x + dx * u - e.x, a.z + dz * u - e.z) < 0.003 && Math.abs(a.y + (b.y - a.y) * u - e.y) < 3) return true;
+    }
+    return false;
+  });
+  return new Map(tiras.map((t) => [t, [t[0], t.at(-1)].reduce((s, e, i) => s + (e.x > x0 && e.x < x1 && e.z > z0 && e.z < z1 && !toca(e, t) ? i + 1 : 0), 0)]));
 }
 
 /**
@@ -142,8 +165,9 @@ export function afinar(mapa, salto, ci, cj, tiras, berma) {
 
   const toca = []; const puntas = new Map();
   const llave = (q) => `${Math.round(q.x)},${Math.round(q.z)}`;
+  const sueltas = puntasSueltas(tiras, [RELIEVE.x0 + caja[0] / 1000 - 0.15, RELIEVE.z0 + caja[1] / 1000 - 0.15, RELIEVE.x0 + caja[2] / 1000 + 0.15, RELIEVE.z0 + caja[3] / 1000 + 0.15]);
   for (const tira of tiras) {
-    const piezas = piezasDe(tira, mapa, berma); if (!piezas.length) continue;
+    const piezas = piezasDe(tira, mapa, berma, sueltas.get(tira)); if (!piezas.length) continue;
     for (const [q, p] of [[piezas[0].A, piezas[0]], [piezas.at(-1).B, piezas.at(-1)]]) for (let i = -1; i <= 1; i += 1) for (let j = -1; j <= 1; j += 1) {
       const l = llave({ x: q.x + i, z: q.z + j }); if (!puntas.has(l)) puntas.set(l, []); puntas.get(l).push(p);
     }
@@ -182,18 +206,18 @@ export function afinar(mapa, salto, ci, cj, tiras, berma) {
         const e = a < 0 ? propio.B : propio.A; const b = ((i + I0) * cx - e.x) * propio.ux + ((j + J0) * cz - e.z) * propio.uz;
         if ((a < 0 ? b < 0 : b > 0) && propio.modo === p.modo) continue; // le toca a la pieza vecina
       }
-      puntas2.push(o, d, Q.y - bajo, Q.w, otro?.modo === TUNEL ? largoFuera : -1, Math.abs(lat), puente ? 1 : 0);
+      puntas2.push(o, d, Q.y - bajo, Q.w, otro?.modo === TUNEL ? largoFuera : -1, Math.abs(lat), puente ? 1 : 0, (a < 0 ? p.sueltaA : p.sueltaB) ? largoFuera : -1);
     }
   }
   // Las puntas, después: solo mandan donde no hay otra vía más cerca de lado (la que sigue en otra tira).
-  for (let q = 0; q < puntas2.length; q += 7) {
-    const [o, d, y, w, boca, lat, puente] = [puntas2[q], puntas2[q + 1], puntas2[q + 2], puntas2[q + 3], puntas2[q + 4], puntas2[q + 5], puntas2[q + 6]];
+  for (let q = 0; q < puntas2.length; q += 8) {
+    const [o, d, y, w, boca, lat, puente, rampa] = [0, 1, 2, 3, 4, 5, 6, 7].map((c) => puntas2[q + c]);
     if (boca >= 0) { // tierra adentro el corte se cierra enseguida: detrás del portal sigue la ladera
       const f = Math.max(boca - repisa, 0) * 3 + sube(lat - w - repisa);
       if (d < eje[o]) techo[o] = Math.min(techo[o], y + f);
     } else {
       if (d < eje[o] - 0.01) techo[o] = Math.min(techo[o], y + sube(d - w - repisa));
-      if (!puente) piso[o] = Math.max(piso[o], y - baja(d - w));
+      if (!puente) piso[o] = Math.max(piso[o], y - (rampa < 0 ? baja(d - w) : RAMPA * rampa + baja(lat - w)));
     }
     if (d < eje[o]) eje[o] = d;
   }
@@ -273,5 +297,5 @@ export function afinar(mapa, salto, ci, cj, tiras, berma) {
     const [A, B, C, D] = [mueve[o], mueve[o + 1], mueve[o + nx], mueve[o + nx + 1]];
     return u + w <= 1 ? A + u * (B - A) + w * (C - A) : D + (1 - u) * (C - D) + (1 - w) * (B - D);
   };
-  return { ci, cj, vertices: new Float32Array(vertices), indices: new Uint32Array(indices), celdas, movido, en: (x, z) => { const [a, b] = aPunto(mapa, x, z); return enTriangulo(mapa, s, a, b) + movido(x, z); } };
+  return { ci, cj, tramos: (t) => tramosDe(t, mapa, sueltas.get(t)), vertices: new Float32Array(vertices), indices: new Uint32Array(indices), celdas, movido, en: (x, z) => { const [a, b] = aPunto(mapa, x, z); return enTriangulo(mapa, s, a, b) + movido(x, z); } };
 }
