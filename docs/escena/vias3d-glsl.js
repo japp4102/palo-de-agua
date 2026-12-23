@@ -74,6 +74,8 @@ export const P_VIA = [TRAMO('1.', 'true'), `${ENTRA}
 void main(){
   float px=uVentana.z/uVentana.w*1000.,d=length(vec2(q.x-clamp(q.x,0.,m.y),q.y));
   float calzada=clamp((m.x-d)/px+.5,0.,1.),anden=clamp((m.x+2.-d)/px+.5,0.,1.),peso=clase<2.5?1.:clase<4.5?.6:.32;
+  // La punta redonda de una vía mayor no alumbra la calle que sigue: de noche quedaba un medio círculo más claro.
+  peso=mix(peso,.32,smoothstep(0.,.4*m.x,abs(q.x-clamp(q.x,0.,m.y))));
   // Clase 7: el balasto del tren. Quita el agua de debajo, sin calzada.
   o=clase>6.5?vec4(anden,0.,0.,0.):(marca&16)>0?vec4(0.,0.,calzada,calzada*peso):vec4(anden,calzada,0.,calzada*peso);}`];
 /**

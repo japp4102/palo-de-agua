@@ -202,7 +202,8 @@ export function* armarPorPartes(tiras, bocas, { paso, berma, clases = 6, suelo, 
     const p = seccionesDe(tira, paso, cortes);
     const secciones = p.map((q) => {
       const clase = Math.min(clases - 1, q.f >> 5); const hw = q.w / 2; const libre = libres.some(([a, b]) => q.s >= a && q.s <= b) ? 1 : 0;
-      const bm = libre ? 0.05 : Math.max(0.7, berma[clase] ?? 0); // en la intersección el asfalto termina donde termina el pintado
+      // En la intersección no hay banca y el asfalto termina donde termina el pintado, que ensancha calzada y andén a la vez.
+      const banca = Math.max(0.7, berma[clase] ?? 0); const bm = libre ? hw * ((hw * (1 + ENSANCHE) + banca) / (hw + banca) - 1 - ENSANCHE) : banca;
       const alza = (6 - clase) * 0.04; // metros: la vía mayor queda encima donde dos se pisan
       const en = (lado, d, pend, baja = 0) => [q.x + (q.nx * lado * d) / 1000, (q.y + alza + pend * Math.min(d, hw + bm)) * M - baja, q.z + (q.nz * lado * d) / 1000];
       const S = { q, hw, bm, clase, libre, via: q.f & UNVIA ? 1 : 0, centro: [q.x, (q.y + alza) * M, q.z], lados: [] };
@@ -210,7 +211,7 @@ export function* armarPorPartes(tiras, bocas, { paso, berma, clases = 6, suelo, 
         const orilla = en(lado, hw + bm, pend); const fuera = (m) => [q.x + (q.nx * lado * m) / 1000, q.z + (q.nz * lado * m) / 1000];
         // El borde de la banca baja hasta el suelo que se dibuja: medio metro casi siempre, un muro donde dos vías van pegadas.
         const w = hw * (1 + ENSANCHE) + bm; const g = Math.min(suelo(...fuera(w)), suelo(...fuera(w + 0.4))); const hondo = (orilla[1] - g) / M;
-        const pie = en(lado, hw + bm + 0.4, pend, 0); pie[1] = Math.min(orilla[1] - 0.4 * M, g - 0.2 * M);
+        const pie = en(lado, hw + bm + (libre ? 0.05 : 0.4), pend, 0); pie[1] = Math.min(orilla[1] - 0.4 * M, g - 0.2 * M);
         S.lados.push({ lado, orilla, pie, muro: hondo > 1.6, corte: natural(...fuera(w + 3)) > orilla[1] + 0.5 * M, abismo: (orilla[1] - suelo(...fuera(w + 9))) / M > 3 });
       }
       return S;
