@@ -485,6 +485,8 @@ export function crearVias3d(g, base, cancelar, terreno) {
         }
       }
       toca.sort((a, b) => a.d - b.d);
+      // La parcela empezada se termina primero, aunque al moverse otra quede más cerca: si no, el trabajo hecho se perdía.
+      const empezada = toca.indexOf(tarea?.p); if (empezada > 0) toca.unshift(...toca.splice(empezada, 1));
       vez += 1;
       const paso = liviana ? 0.032 : e.nivel.malla > 1 ? 0.024 : 0.018;
       // Una parcela a la vez y por partes, la más cercana primero, para no trancar la imagen. Empieza cuando llegaron sus cuadros.
