@@ -2,7 +2,7 @@
 
 Fuentes: GTFS 2025 de los datos abiertos del Metro de Medellin (salidas, orden de paradas y trazado de los buses) y
 OpenStreetMap (trazado de trenes, tranvia y cables, y las calles a las que se ajustan los buses).
-Uso: python geo/metro_datos.py [CARPETA_FUENTES]
+Uso: python geo/metro_datos.py [CARPETA_FUENTES [perfil.png]]
 (por defecto, la carpeta que contiene al repositorio)
 
 El GTFS pone 3 segundos de parada en todas partes. En las lineas A, B y T eso acorta el viaje (A: 27 min) y ademas los
@@ -11,6 +11,8 @@ parada para que el total de lo que dicen las horas por estacion del sitio del Me
 """
 import collections, csv, heapq, io, json, math, sys, zipfile
 from pathlib import Path
+
+from rasante import grafica, rasante
 
 FUENTES = Path(sys.argv[1]) if len(sys.argv) > 1 else Path(__file__).resolve().parent.parent.parent
 SALIDA = Path(__file__).resolve().parent.parent / "docs" / "geo" / "metro.json"
@@ -297,15 +299,7 @@ def main():
         v = viaje[t]
         grupos[v["route_id"], int(v["direction_id"]), SERVICIO[v["service_id"]], tuple(q[1] for q in h)].append((h[0][3], tuple(b[2] - a[3] for a, b in zip(h, h[1:])), v["shape_id"]))
     osm, ids = trazos_osm(), [l[0] for l in LINEAS]
-    est, trazos, lugar, viajes, altos = [], [], {}, [], []
-    puentes = [[m((p["lat"], p["lon"])) for p in e["geometry"]] for e in json.load(open(FUENTES / "_fuentes-osm" / "metro" / "vias.json", encoding="utf8"))["elements"] if e["tags"].get("bridge")]
-    def cerca(q, w):
-        for a, b in zip(w, w[1:]):
-            l2 = dist(a, b) ** 2
-            u = max(0, min(1, ((q[0] - a[0]) * (b[0] - a[0]) + (q[1] - a[1]) * (b[1] - a[1])) / l2)) if l2 else 0
-            if dist(q, (a[0] + u * (b[0] - a[0]), a[1] + u * (b[1] - a[1]))) < 9:
-                return True
-        return False
+    est, trazos, lugar, viajes = [], [], {}, []
     nest = {}
     def estacion(k):
         if k not in nest:
@@ -331,7 +325,8 @@ def main():
             assert 0 < parada < 60, (l, parada)
             e = [m(par[k]) for k in paradas]
             if osm.get(l):
-                c = min(osm[l] + [q[::-1] for q in osm[l]], key=lambda c: dist(m(c[0]), e[0]) + dist(m(c[-1]), e[-1]))
+                # Con las dos relaciones de OSM, cada sentido va por su propia via; con una sola, la vuelta es la ida al reves.
+                c = min(osm[l] if len(osm[l]) > 1 and l in TOTAL else osm[l] + [q[::-1] for q in osm[l]], key=lambda c: dist(m(c[0]), e[0]) + dist(m(c[-1]), e[-1]))
             else:
                 c = limpiar([(a, b) for _, a, b in sorted(formas[v[0][2]])])
                 if dist(m(c[0]), e[0]) > dist(m(c[-1]), e[0]):
@@ -358,7 +353,6 @@ def main():
                 plano += [q[0] - ya[0], q[1] - ya[1]]
                 ya = q
             lugar[l, d] = len(trazos)
-            altos.append([i for i, q in enumerate(c) if any(cerca(m(q), w) for w in puentes)] if l in ("LA", "LB", "TA") else [])
             trazos.append(plano)
     # Las salidas parciales de los trenes se pensaron para otro tiempo de viaje. Si al corregirlo una queda a menos de
     # 100 s de otro tren en su estacion de origen, se corre al centro del hueco (nunca mas de 3 minutos).
@@ -422,7 +416,16 @@ def main():
             else:
                 rle += [b - a, 1]
         viajes.append([ids.index(l), lugar[l, d], s, [estacion(q) for q in paradas], [round(q) for q in km], llega, round(parada), rle])
-    D = {"vigencia": "2025-12-31", "lineas": [list(l[1:]) for l in LINEAS], "estaciones": est, "trazos": trazos, "altos": altos, "calzada": con_calle, "viajes": viajes}
+    D = {"vigencia": "2025-12-31", "lineas": [list(l[1:]) for l in LINEAS], "estaciones": est, "trazos": trazos, "calzada": con_calle, "viajes": viajes}
+    D["rasante"], D["pilas"], cifras = rasante(D, FUENTES, MEDIA)
+    for l, c in cifras.items():
+        print(l, {k: v for k, v in c.items() if k != "_grafica"})
+    if len(sys.argv) > 2:                                          # grafica del perfil de la linea A
+        p = {}
+        for v in viajes:
+            if v[1] == 0:
+                p.update({e: k for e, k in zip(v[3], v[4])})
+        grafica(sys.argv[2], cifras["A"], [est[e][0] for e, _ in sorted(p.items(), key=lambda q: q[1])])
     SALIDA.write_text(json.dumps(D, ensure_ascii=False, separators=(",", ":")), encoding="utf8")
     import gzip
     print(len(est), "estaciones,", len(viajes), "recorridos,", SALIDA.stat().st_size, "bytes,", len(gzip.compress(SALIDA.read_bytes())), "comprimido")

@@ -17,6 +17,7 @@ import numpy as np
 from PIL import Image
 from scipy import sparse
 from scipy.ndimage import median_filter
+from scipy.spatial import cKDTree
 from scipy.sparse.linalg import splu
 
 REPO = Path(__file__).resolve().parents[1]
@@ -30,10 +31,10 @@ TX, TY = 1184, 1972
 
 # clase: (código, velocidad km/h, pendiente máxima, peso del relieve, rigidez, ancho por carril, carriles, berma)
 CLASES = {
-    "trunk":        (0, 70, .08, 3.0, 4000, 3.65, 2, 1.8),
+    "trunk":        (0, 70, .08, 1.0, 120000, 3.65, 2, 1.8),
     "trunk_link":   (1, 40, .10, 1.5, 400, 3.65, 1, 1.0),
-    "primary":      (2, 50, .10, 2.0, 1200, 3.5, 2, 0.0),
-    "secondary":    (3, 40, .12, 1.5, 350, 3.4, 2, 0.0),
+    "primary":      (2, 50, .10, .6, 30000, 3.5, 2, 0.0),
+    "secondary":    (3, 40, .12, .6, 7000, 3.4, 2, 0.0),
     "tertiary":     (4, 30, .16, 1.0, 80, 3.2, 2, 0.0),
     "unclassified": (5, 30, .20, 1.0, 25, 3.0, 2, 0.0),
     "residential":  (5, 30, .22, 1.0, 25, 3.0, 2, 0.0),
@@ -52,13 +53,31 @@ GALIBO = 6.0
 CURVA_DURA = 5.0
 TOPE_DURO = 5.0                                      # la pendiente máxima pesa más que los demás límites
 PERALTE_MAX = .08
+HONDO_CORTE = 5.0                                    # supuesto: cuánto baja una vía etiquetada cutting
+COBERTURA = 5.0                                      # tierra encima del eje para que haya túnel y boca
+# Orden de decisión: menos sube y baja; luego pasar el tope de pendiente en tramos cortos antes que rellenar o cortar
+# más de RELLENO_MAX; y por encima de VIADUCTO, tablero con pilas.
+RELLENO_MAX, VIADUCTO = 12.0, 15.0
+AFLOJA = 1.5                                         # hasta cuántas veces el tope, solo en esos tramos
 BOMBEO = .02
 TALUD_CORTE, TALUD_LLENO, TALUD_TOPE = 1.0, 1.5, 24.0   # horizontal por vertical, y alcance máximo en metros
 BYTES = 14
+INVIAS = json.loads((Path(__file__).with_name("criterios-invias.json")).read_text(encoding="utf8"))
+# En la ciudad la calle pintada ya se ve bien: ahí no va malla 3D (salvo troncales, puentes y túneles). Fracción
+# construida alrededor desde la que un punto cuenta como ciudad.
+URBANO = .25
 PRIMERO, PUENTE, TUNEL, PILA, UNVIA = 1, 2, 4, 8, 16     # la clase va en los 3 bits altos
 
 
 # ---------------------------------------------------------------- relieve
+def limpiar(a, fuentes):
+    """La misma limpieza de jorobas de edificios y copas con que escena_datos.py hace relieve.png."""
+    sys.path.insert(0, str(Path(__file__).parent))
+    import escena_datos
+    escena_datos.FUENTES = fuentes
+    return escena_datos.limpiar(a)
+
+
 def relieve_fino(fuentes):
     def cuadro(x, y):
         c = np.asarray(Image.open(fuentes / "_fuentes-relieve" / f"{x}-{y}.png").convert("RGB"), dtype=np.float64)
@@ -66,6 +85,7 @@ def relieve_fino(fuentes):
     a = np.block([[cuadro(x, y) for x in range(TX, TX + 9)] for y in range(TY, TY + 8)])
     m = median_filter(a, size=5)
     a = np.where(np.abs(a - m) > 85, median_filter(a, size=13), a)   # los mismos picos falsos que corrige escena_datos
+    a = limpiar(a, fuentes)
     n = 2 ** 12 * 256
 
     def altura(x, z):
@@ -83,9 +103,9 @@ def bilineal(a, px, py):
     return (a[j, i] * (1 - f) + a[j, i + 1] * f) * (1 - g) + (a[j + 1, i] * (1 - f) + a[j + 1, i + 1] * f) * g
 
 
-def relieve_dibujado():
+def relieve_dibujado(nombre=REPO / "docs" / "geo" / "relieve.png"):
     """El suelo tal como lo dibuja la escena en calidad alta: los triángulos de relieve.png (relieve.js, enMalla)."""
-    d = np.asarray(Image.open(REPO / "docs" / "geo" / "relieve.png").convert("RGB"), dtype=np.float64)
+    d = np.asarray(Image.open(nombre).convert("RGB"), dtype=np.float64)
     h = (d[..., 0] * 256 + d[..., 1]) / 16
     alto, ancho = h.shape
 
@@ -134,7 +154,7 @@ def atributos(e):
         assert 2.5 <= ancho <= 45
     except (ValueError, IndexError, AssertionError):
         ancho = carriles * k[5]
-    return {"hw": hw, "puente": puente, "tunel": tunel, "capa": capa, "sentido": sentido, "ancho": ancho,
+    return {"encajonada": t.get("cutting", "no") != "no", "glorieta": t.get("junction") == "roundabout", "hw": hw, "puente": puente, "tunel": tunel, "capa": capa, "sentido": sentido, "ancho": ancho,
             "nombre": t.get("bridge:name") or t.get("tunnel:name") or t.get("name") or t.get("ref") or "",
             "eje": t.get("name") or t.get("ref") or ""}
 
@@ -337,6 +357,40 @@ def cruces(red, A):
     return out
 
 
+def sobre_el_tren(red, A, obra):
+    """(vértice de puente, cota mínima) donde un puente vial cruza el tren sin puente propio: 5 m libres más 1,6 de tablero."""
+    sys.path.insert(0, str(Path(__file__).parent))
+    import rasante as metro
+    D = json.loads((REPO / "docs" / "geo" / "metro.json").read_text(encoding="utf8"))
+    P, H, G = [], [], []
+    for k in range(4):                                   # trazos de A y B
+        s, q = metro.cada(metro.trazo_xz(D["trazos"][k]), 3.0)
+        h = np.max([np.interp(s, np.arange(len(dm)) * D["rasante"]["paso"], np.cumsum(dm) / 10) for dm in (m[k] for m in D["rasante"]["dm"])], 0)
+        d = np.gradient(q, axis=0)
+        P.append(q); H.append(h); G.append(d / np.hypot(*d.T)[:, None])
+    P, H, G = np.concatenate(P), np.concatenate(H), np.concatenate(G)
+    suelo = metro.suelo_dibujado(1)(P)
+    arbol = cKDTree(P)
+    pide = {}
+    for idx, tramos in red.ejes:
+        for k in range(len(tramos)):
+            if not A[tramos[k][0]]["puente"]:
+                continue
+            a, b = red.xy[idx[k]], red.xy[idx[k + 1]]
+            largo = float(np.hypot(*(b - a)))
+            if largo < .5:
+                continue
+            u = (b - a) / largo
+            media = A[tramos[k][0]]["ancho"] / 2
+            for t in np.linspace(0, 1, int(largo / 3) + 2):
+                for j in arbol.query_ball_point(a + (b - a) * t, media + 3.5):
+                    if H[j] - suelo[j] < 9 and abs(u @ G[j]) < .97:     # cruza (no va paralelo) y el tren no va ya muy alto
+                        for v in (idx[k], idx[k + 1]):
+                            pide[v] = max(pide.get(v, -1e9), float(H[j]) + 6.6)
+    print(f"puentes sobre el tren: {len(pide)} puntos con cota mínima")
+    return pide.items()
+
+
 def rasante(red, A, fino, dibujado):
     n = len(red.xy)
     x, z = red.xy.T
@@ -352,6 +406,13 @@ def rasante(red, A, fino, dibujado):
                 obra[v] = 2
             normal[v] = max(normal[v], max(CLASES[a["hw"]][3] for a in lados))
     peso = np.where(obra == 0, normal, 1e-4)
+    hundida = np.zeros(n, bool)                      # etiquetadas cutting en OpenStreetMap: van por debajo del suelo
+    for idx, tramos in red.ejes:
+        for k, (w, _) in enumerate(tramos):
+            if A[w].get("encajonada") and not A[w]["puente"] and not A[w]["tunel"]:
+                hundida[idx[k:k + 2]] = True
+    tf = np.where(hundida, tf - HONDO_CORTE, tf)
+    peso = np.where(hundida, np.maximum(peso, 3.0), peso)
     for idx, tramos in red.ejes:                     # junto a una boca el relieve es ladera: pesa poco
         tun = np.array([A[w]["tunel"] for w, _ in tramos])
         if tun.any():
@@ -362,10 +423,12 @@ def rasante(red, A, fino, dibujado):
 
     D2, C, lo, hi = [], [], [], []                   # filas dispersas: (columnas, valores)
     rigido = []
+    pendientes, tramo_de = [], []                    # fila de C y extremos de cada límite de pendiente
     for idx, tramos in red.ejes:
         h = np.maximum(np.hypot(*(red.xy[idx[1:]] - red.xy[idx[:-1]]).T), 1.0)
         for k in range(len(tramos)):
             g = CLASES[A[tramos[k][0]]["hw"]][2]
+            pendientes.append(len(C)); tramo_de.append((idx[k], idx[k + 1]))
             C.append(((idx[k], idx[k + 1]), (-TOPE_DURO, TOPE_DURO))); lo.append(-g * h[k] * TOPE_DURO); hi.append(g * h[k] * TOPE_DURO)
         for k in range(1, len(idx) - 1):
             a = A[tramos[k][0]]
@@ -378,6 +441,14 @@ def rasante(red, A, fino, dibujado):
                 C.append((D2[-1][0], tuple(q * CURVA_DURA for q in D2[-1][1]))); lo.append(-lim * CURVA_DURA); hi.append(lim * CURVA_DURA)
     for v in np.flatnonzero(obra == 1):              # el tablero no se mete en el suelo que se dibuja
         C.append(((v,), (1,))); lo.append(td[v] + .5); hi.append(np.inf)
+    cerca = cKDTree(red.xy)                          # calles que se tocan en el dibujo sin compartir nudo: misma cota
+    for idx, _ in red.ejes:
+        for v in (idx[0], idx[-1]):
+            for o in cerca.query_ball_point(red.xy[v], 4.0):
+                if o != v and obra[v] == 0 and obra[o] == 0:
+                    C.append(((v, o), (TOPE_DURO, -TOPE_DURO))); lo.append(-.3 * TOPE_DURO); hi.append(.3 * TOPE_DURO)
+    for v, cota in sobre_el_tren(red, A, obra):      # el puente pasa por encima del tren a ras, no por dentro
+        C.append(((v,), (1,))); lo.append(cota); hi.append(np.inf)
     cr = cruces(red, A)
     for a, b, t, c, d, s in cr:
         C.append(((a, b, c, d), (1 - t, t, s - 1, -s))); lo.append(GALIBO); hi.append(np.inf)
@@ -391,15 +462,22 @@ def rasante(red, A, fino, dibujado):
     D2, C = matriz(D2), matriz(C)
     lo, hi = np.array(lo), np.array(hi)
     rho = 30.0
-    # Dos vueltas: en la segunda la recta de cada túnel ya es fija y son los accesos los que se acomodan a ella.
-    for vuelta in range(2):
+    # Tres vueltas: en la segunda la recta de cada túnel ya es fija y los accesos se acomodan a ella; antes de la
+    # tercera se afloja el tope de pendiente donde todavía quedaría un relleno o un corte de más de RELLENO_MAX.
+    for vuelta in range(3):
         M = sparse.diags(peso) + D2.T @ sparse.diags(rigido) @ D2 + rho * (C.T @ C) + 1e-6 * sparse.eye(n)
         lu = splu(M.tocsc(), permc_spec="MMD_AT_PLUS_A", options={"SymmetricMode": True})
         base = peso * tf + 1e-6 * tf
+        if vuelta == 2:
+            lejos = (obra == 0) & (np.abs(y - td) > RELLENO_MAX)
+            e_ = np.array(tramo_de)
+            suaves = hi[np.array(pendientes)] / (np.hypot(*(red.xy[e_[:, 0]] - red.xy[e_[:, 1]]).T).clip(1) * TOPE_DURO) <= .121
+            filas = np.array(pendientes)[(lejos[e_[:, 0]] | lejos[e_[:, 1]]) & suaves]   # las muy empinadas no se aflojan
+            lo[filas] *= AFLOJA; hi[filas] *= AFLOJA
         y = tf.copy()
         q = np.clip(C @ y, lo, hi)
         u = np.zeros(len(lo))
-        for _ in range(600 if vuelta == 0 else 400):                             # ADMM: la matriz se factoriza una sola vez
+        for _ in range(600 if vuelta == 0 else 300):                             # ADMM: la matriz se factoriza una sola vez
             y = lu.solve(base + rho * (C.T @ (q - u)))
             Cy = C @ y
             q = np.clip(Cy + u, lo, hi)
@@ -425,6 +503,21 @@ def rasante(red, A, fino, dibujado):
 
 
 # ---------------------------------------------------------------- sección
+def peralte_manual(vel, curva, seis):
+    """Peralte por radio según las tablas 3.4 (máximo 8 %) y 3.5 (terciarias y menores, máximo 6 %) del manual de diseño
+    geométrico del INVIAS (2008), con la velocidad supuesta de cada clase. Más abierta que la primera fila: sin peralte."""
+    radio = 1 / np.maximum(curva, 1e-9)
+    out = np.zeros(len(vel))
+    for tabla, grupo in (("peralte_por_radio_e8", ~seis), ("peralte_por_radio_e6", seis)):
+        t = INVIAS[tabla]
+        for v in np.unique(vel[grupo]):
+            m = grupo & (vel == v)
+            r = np.array(t["radio_m"][str(int(v))], float)[::-1]   # de menor a mayor radio
+            e = np.array(t["e_pct"], float)[::-1] / 100
+            out[m] = np.where(radio[m] > r[-1], 0, np.interp(radio[m], r, e))
+    return out
+
+
 def perfil_de(red, e, y, A, dibujado):
     """Todo lo de un eje en sus puntos densos: peralte, ancho, taludes y pilas."""
     idx, tramos = red.ejes[e]
@@ -441,8 +534,9 @@ def perfil_de(red, e, y, A, dibujado):
     den = np.hypot(*u.T) * np.hypot(*v.T) * np.hypot(*(b - a).T)
     curva = np.where(den > 1, 2 * (u[:, 0] * v[:, 1] - u[:, 1] * v[:, 0]) / np.maximum(den, 1), 0)
     vel = np.array([c[1] for c in k], dtype=float)
-    pide = vel ** 2 * np.abs(curva) / 127               # peralte sin contar fricción
-    objetivo = np.where(pide > BOMBEO / 2, np.sign(curva) * np.clip(pide, BOMBEO, PERALTE_MAX), 0)
+    glorieta = np.array([a.get("glorieta", False) for a in info])
+    pide = np.where(glorieta, 0, peralte_manual(vel, np.abs(curva), np.array([c[0] >= 4 for c in k])))
+    objetivo = np.sign(curva) * pide
     # transición: promedio a lo largo de unos 50 m
     g = np.arange(0, s[-1] + 4, 4.0)
     og = np.interp(g, s, objetivo)
@@ -481,15 +575,83 @@ def perfil_de(red, e, y, A, dibujado):
             "tal": taludes, "idx": idx, "vias": [w for w, _ in tramos], "info": info, "suelo": dibujado(p[:, 0], p[:, 1])}
 
 
-def poner_pilas(f, abajo):
-    """Marca puntos de puente con pila: cada 30 m donde el tablero queda a más de 4 m y no hay otra vía debajo."""
-    ultimo = -1e9
-    for k in range(1, len(f["s"]) - 1):
-        if not f["flags"][k] & PUENTE or f["y"][k] - f["suelo"][k] < 4:
+def a_viaducto(f):
+    """Donde el relleno pasaría de VIADUCTO metros no se hace terraplén: tablero, a lo largo de 40 m o más."""
+    alto = ((f["flags"] & (PUENTE | TUNEL)) == 0) & (f["y"] - f["suelo"] > VIADUCTO)
+    k, n = 0, len(alto)
+    while k < n:
+        if not alto[k]:
+            k += 1
             continue
-        if f["s"][k] - ultimo >= 30 and not abajo(f["p"][k], f["y"][k], f["idx"][k]):
+        j = k
+        while j < n and alto[j]:
+            j += 1
+        a, b = k, j
+        while a > 0 and f["y"][a] - f["suelo"][a] > RELLENO_MAX and not f["flags"][a - 1] & TUNEL:
+            a -= 1                                   # el tablero arranca donde el terraplén todavía es razonable
+        while b < n and f["y"][b - 1] - f["suelo"][b - 1] > RELLENO_MAX and not f["flags"][b] & TUNEL:
+            b += 1
+        if f["s"][b - 1] - f["s"][a] >= 40:
+            f["flags"][a:b] |= np.where((f["flags"][a:b] & TUNEL) > 0, 0, PUENTE).astype(f["flags"].dtype)
+        k = j
+
+
+def a_cielo_abierto(f, tapados):
+    """Un túnel sin tierra encima asoma del cerro: ese pedazo pasa a cielo abierto. Se queda túnel lo que tiene al menos
+    COBERTURA metros de suelo encima o pasa por debajo de otra vía."""
+    flags, n = f["flags"], len(f["s"])
+    hondo = (f["suelo"] - f["y"] >= COBERTURA) | np.isin(f["idx"], tapados)
+    asoma = ((flags & TUNEL) > 0) & ~hondo
+    k = 0
+    while k < n:
+        if not asoma[k]:
+            k += 1
+            continue
+        j = k
+        while j < n and asoma[j]:
+            j += 1
+        en_punta = k == 0 or j == n or not flags[k - 1] & TUNEL or not flags[j] & TUNEL
+        if en_punta or f["s"][j - 1] - f["s"][k] >= 20:     # un bache suelto en mitad del cerro no abre el túnel
+            flags[k:j] &= ~np.uint8(TUNEL)
+        k = j
+
+
+def luz_de(alto):
+    """Distancia entre pilas según la altura del tablero (supuesto de dibujo, no un cálculo estructural)."""
+    return min(90.0, max(30.0, 2.0 * alto))
+
+
+def poner_pilas(f, ocupado):
+    """Marca puntos de puente con pila donde el tablero queda a más de 4 m, a la distancia que pide su altura, y fuera
+    de agua, calles y otras vías. Devuelve el vano más largo que no se pudo partir."""
+    ultimo, mayor = None, 0.0
+    for k in range(1, len(f["s"]) - 1):
+        alto = f["y"][k] - f["suelo"][k]
+        if not f["flags"][k] & PUENTE or alto < 4:
+            ultimo = None
+            continue
+        if ultimo is None:
+            ultimo = f["s"][k] - luz_de(alto) / 2
+        if f["s"][k] - ultimo >= luz_de(alto) and not ocupado(f["p"][k], f["y"][k], f["idx"][k]):
+            mayor = max(mayor, f["s"][k] - ultimo)
             f["flags"][k] |= PILA
             ultimo = f["s"][k]
+    return mayor
+
+
+def sobra_en_ciudad(f, construido):
+    """Puntos cuya calzada no aporta nada sobre la pintada, y que en un cruce urbano quedaba peor: dentro de la ciudad,
+    todo lo que no es troncal ni puente ni túnel."""
+    p, s = f["p"], f["s"]
+    sobra = construido(p[:, 0], p[:, 1]) >= URBANO
+    sobra &= ((f["flags"] & (PUENTE | TUNEL)) == 0) & ((f["flags"] >> 5) > 1)
+    # alrededor de lo que sí va se dejan 30 m para que el paso a la calle pintada sea suave
+    va = s[~sobra]
+    if len(va):
+        k = np.searchsorted(va, s)
+        cerca = np.minimum(np.abs(s - va[np.minimum(k, len(va) - 1)]), np.abs(s - va[np.maximum(k - 1, 0)]))
+        sobra &= cerca > 30
+    return sobra
 
 
 def adelgazar(f, nudos):
@@ -507,6 +669,9 @@ def adelgazar(f, nudos):
     fijo[1:] |= cambia
     fijo[:-1] |= cambia
     fijo |= (f["flags"] & PILA) > 0
+    borde = np.diff(f["sobra"].astype(np.int8)) != 0
+    fijo[1:] |= borde
+    fijo[:-1] |= borde
     largo = np.where(f["flags"] & TUNEL, 200.0, 80.0)
     guarda = np.flatnonzero(fijo).tolist()
     pila = list(zip(guarda[:-1], guarda[1:]))
@@ -538,7 +703,8 @@ def escribir(red, perfiles):
         p = f["p"][g]
         dentro = (p[:, 0] >= 0) & (p[:, 0] <= ANCHO_M) & (p[:, 1] >= 0) & (p[:, 1] <= ALTO_M)
         m = (p[1:] + p[:-1]) / 2
-        clave = [(int(min(NC - 1, b // cz)), int(min(NC - 1, a // cx))) if dentro[i] and dentro[i + 1] else None for i, (a, b) in enumerate(m)]
+        clave = [(int(min(NC - 1, b // cz)), int(min(NC - 1, a // cx))) if dentro[i] and dentro[i + 1] and not (f["sobra"][g[i]] and f["sobra"][g[i + 1]]) else None
+                 for i, (a, b) in enumerate(m)]
         i = 0
         while i < len(clave):
             j = i
@@ -579,6 +745,9 @@ def escribir(red, perfiles):
     return pesos, puntos, escrito, escritas
 
 
+DEDUCIDOS = []                                       # metros de viaducto que no son puente en OpenStreetMap
+
+
 def obras(perfiles):
     """Bocas de túnel y lista de puentes y túneles (los tramos seguidos cuentan como una sola obra)."""
     bocas, lista = [], []
@@ -600,16 +769,54 @@ def obras(perfiles):
                 m = (k + fin) // 2
                 lat, lon = round(B1 - f["p"][m, 1] / KZ, 5), round(L0 + f["p"][m, 0] / KX, 5)
                 if tipo == "puente":
+                    propio = sum(f["s"][q + 1] - f["s"][q] for q in range(k, fin) if f["info"][q]["puente"])
+                    deducido = max(0.0, largo - propio)
+                    DEDUCIDOS.append(deducido)
+                    if propio < largo / 2:           # viaducto puesto por el cálculo: no lleva nombre ni ficha
+                        k = fin if fin > j else j + 1
+                        continue
                     alto = float(max(0, (f["y"][k:fin + 1] - f["suelo"][k:fin + 1]).max()))
                 else:
                     alto = float(max(0, (f["suelo"][k:fin + 1] - f["y"][k:fin + 1]).max()))
                     for a, b in ((k, min(k + 2, fin)), (fin, max(fin - 2, k))):
                         d = f["p"][b] - f["p"][a]          # rumbo hacia adentro, grados desde el norte
+                        s12 = f["s"][a] + (12 if b > a else -12)     # ladera 12 m adentro
+                        if np.interp(s12, f["s"], f["suelo"]) - f["y"][a] < COBERTURA:
+                            continue
                         bocas.append([round(float(f["p"][a, 0]), 1), round(float(f["p"][a, 1]), 1), round(float(f["y"][a]), 1),
                                       round(math.degrees(math.atan2(d[0], -d[1])) % 360), round(float(f["ancho"][a]), 1), round(float(largo))])
                 lista.append([tipo, nombre, round(float(largo)), round(alto, 1), lat, lon])
                 k = fin if fin > j else j + 1
-    return bocas, sorted(lista, key=lambda o: -o[2])
+    return gemelas(bocas), sorted(lista, key=lambda o: -o[2])
+
+
+def gemelas(bocas):
+    """Dos tubos paralelos con las bocas juntas llevan un solo frontal. Agrega a cada boca la separación entre ejes."""
+    out, usada = [], set()
+    for i, a in enumerate(bocas):
+        if i in usada:
+            continue
+        r = math.radians(a[3])
+        lado = (math.cos(r), math.sin(r))                  # derecha de quien entra
+        pareja = None
+        for j in range(i + 1, len(bocas)):
+            b = bocas[j]
+            dx, dz = b[0] - a[0], b[1] - a[1]
+            giro = abs((b[3] - a[3] + 180) % 360 - 180)
+            a_lo_largo = abs(dx * math.sin(r) - dz * math.cos(r))
+            if j not in usada and giro < 25 and math.hypot(dx, dz) < 40 and a_lo_largo < 25 and abs(b[2] - a[2]) < 12:
+                pareja = j
+                break
+        if pareja is None:
+            out.append(a + [0, 0])
+            continue
+        usada.add(pareja)
+        b = bocas[pareja]
+        al_lado = (b[0] - a[0]) * lado[0] + (b[1] - a[1]) * lado[1]
+        sube = (b[2] - a[2]) * (1 if al_lado >= 0 else -1)     # cuánto más alto está el tubo de la derecha
+        out.append([round((a[0] + b[0]) / 2, 1), round((a[1] + b[1]) / 2, 1), round((a[2] + b[2]) / 2, 1), a[3],
+                    max(a[4], b[4]), a[5], round(abs(al_lado), 1), round(sube, 1)])
+    return out
 
 
 def graficas(carpeta, red, perfiles, A, fino, dibujado, y):
@@ -679,6 +886,27 @@ def graficas(carpeta, red, perfiles, A, fino, dibujado, y):
             print("sin gráfica:", nombre)
 
 
+def obstaculos(fuentes, perfiles):
+    """Calles pintadas y cauces que una pila no puede pisar (las mismas franjas de rasante.py)."""
+    sys.path.insert(0, str(Path(__file__).parent))
+    import rasante as metro
+    import rio
+    cajas = []
+    for f in perfiles:
+        k = (f["flags"] & PUENTE) > 0
+        if k.any():
+            cajas.append((f["p"][k].min(0), f["p"][k].max(0)))
+    calles, quebradas = metro.franjas(fuentes, {1: 3.2, 2: 5.0, 3: 7.5}, cajas)     # las medias de sombreadores.js
+    cauce = rio.cauce(fuentes)
+    pintada = np.asarray(Image.open(REPO / "docs" / "geo" / "calles.png").convert("RGB"))[..., 1]   # los demás ríos y lagunas
+
+    def agua(x, z):
+        j = np.clip((z / ALTO_M * pintada.shape[0]).astype(int), 0, pintada.shape[0] - 1)
+        i = np.clip((x / ANCHO_M * pintada.shape[1]).astype(int), 0, pintada.shape[1] - 1)
+        return cauce(x, z) | (pintada[j, i] > 100) | quebradas.toca(np.c_[x, z], 3.0)
+    return calles, agua, rio.construido(fuentes)
+
+
 def autoprueba():
     """Arco que gira a la izquierda yendo al oriente: el borde izquierdo (adentro) debe quedar abajo."""
     class R:
@@ -697,7 +925,9 @@ def principal():
     g = Path(args[args.index("--graficas") + 1]) if "--graficas" in args else None
     fuentes = Path(args[0]) if args and not args[0].startswith("--") else REPO.parent
     autoprueba()
-    fino, dibujado = relieve_fino(fuentes), relieve_dibujado()
+    fuente, dibujado = relieve_fino(fuentes), relieve_dibujado()
+    base = relieve_dibujado(Path(__file__).with_name("relieve_base.png"))     # antes de amoldar (corredor.py)
+    fino = lambda x, z: fuente(x, z) + dibujado(x, z) - base(x, z)            # las vías van sobre el suelo amoldado
     todas = leer(fuentes)
     P = {i: proyectar(e) for i, e in todas.items()}
     A = {}
@@ -707,17 +937,26 @@ def principal():
     y, obra, cr, holgura = rasante(red, A, fino, dibujado)
 
     perfiles = [perfil_de(red, e, y, A, dibujado) for e in range(len(red.ejes))]
+    tapados = np.array(sorted({v for a, b, t, c, d, s in cr for v in (c, d)}), dtype=int)
+    for f in perfiles:
+        a_cielo_abierto(f, tapados)
+        a_viaducto(f)
     celdas = defaultdict(list)
     for f in perfiles:
         for p, h, v in zip(f["p"], f["y"], f["idx"]):
             celdas[(int(p[0] // 20), int(p[1] // 20))].append((p, h, v))
-
-    def abajo(p, h, v):
-        c = (int(p[0] // 20), int(p[1] // 20))
-        return any(h - hh > 3 and np.hypot(*(p - pp)) < 12
-                   for i in (-1, 0, 1) for j in (-1, 0, 1) for pp, hh, _ in celdas.get((c[0] + i, c[1] + j), ()))
+    calles, agua, construido = obstaculos(fuentes, perfiles)
     for f in perfiles:
-        poner_pilas(f, abajo)
+        f["sobra"] = sobra_en_ciudad(f, construido)
+
+    def ocupado(p, h, v):
+        c = (int(p[0] // 20), int(p[1] // 20))
+        if any(h - hh > 3 and np.hypot(*(p - pp)) < 12
+               for i in (-1, 0, 1) for j in (-1, 0, 1) for pp, hh, _ in celdas.get((c[0] + i, c[1] + j), ())):
+            return True
+        return bool(agua(p[:1], p[1:])[0] or calles.toca(p[None], 1.0)[0])
+    vano = max(poner_pilas(f, ocupado) for f in perfiles)
+    print(f"vano más largo entre pilas: {vano:.0f} m")
 
     pesos, puntos, km_bin, escritas = escribir(red, perfiles)
     bocas, lista = obras(perfiles)
@@ -772,6 +1011,7 @@ def principal():
     print(f"bordes con talud en el tope (muro): {tope[0]} de {tope[1]}")
     if len(holgura):
         print(f"cruces a desnivel {len(holgura)}: con menos de 5 m {int((holgura < 5).sum())}, mínimo {holgura.min():.1f} m, mediana {np.median(holgura):.1f} m")
+    print(f"viaducto deducido: {sum(DEDUCIDOS) / 1000:.1f} km")
     print(f"bocas {len(bocas)}, puentes {sum(o[0] == 'puente' for o in lista)}, túneles {sum(o[0] == 'tunel' for o in lista)}")
     for o in lista[:6] + [o for o in lista if "Echeverr" in o[1] or "Chivo" in o[1] or "Oriente" in o[1]][:8]:
         print("  ", o)

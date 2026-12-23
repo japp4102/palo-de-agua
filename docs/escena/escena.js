@@ -17,6 +17,7 @@ import { crearEdificios } from './edificios.js';
 import { crearVias } from './vias.js';
 import { crearVias3d } from './vias3d.js';
 import { crearCapaMetro } from './metro.js';
+import { crearRio } from './rio.js';
 import { aX, aZ, limitar } from './geo.js';
 import { conectarGestos } from './gestos.js';
 import { abrirGL } from './gl.js';
@@ -81,6 +82,7 @@ export function crearEscena(lienzo, opciones = {}) {
   let vias = null;
   let metro = null;
   let vias3d = null;
+  let rio = null;
   let gobernador = null;
   let W = 0;
   let H = 0;
@@ -209,7 +211,7 @@ export function crearEscena(lienzo, opciones = {}) {
     }
     sucio = false;
     // Con la escena quieta solo se vuelve a pintar si algo cambia o faltan edificios por llegar.
-    const faltan = casas.pendientes || vias.pendientes || vias3d.pendientes || vias3d.faltaArmar || metro.pendientes || dibujo.arboles.pendientes;
+    const faltan = casas.pendientes || vias.pendientes || vias3d.pendientes || vias3d.faltaArmar || rio.pendientes || metro.pendientes || dibujo.arboles.pendientes;
     if (!quieto || faltan || (!nitido && !gobernador.sinNitidez && (asentado || (listo && conDetalle)))) { if (quieto && faltan) sucio = true; animacion = requestAnimationFrame(cuadro); }
   }
 
@@ -221,7 +223,7 @@ export function crearEscena(lienzo, opciones = {}) {
     if (listo && !asentado) {
       listoEn ||= ms;
       // Con señal mala pueden quedar pedidos colgados: a los 30 s se juzga de todos modos.
-      asentado = (conDetalle && !casas.pendientes && !vias.pendientes && !vias3d.pendientes && !vias3d.faltaArmar && !metro.pendientes && !dibujo.arboles.pendientes) || ms - listoEn > 30000;
+      asentado = (conDetalle && !casas.pendientes && !vias.pendientes && !vias3d.pendientes && !vias3d.faltaArmar && !rio.pendientes && !metro.pendientes && !dibujo.arboles.pendientes) || ms - listoEn > 30000;
     }
     gobernador.descansar(dt);
     const antes = nitido;
@@ -262,7 +264,7 @@ export function crearEscena(lienzo, opciones = {}) {
     }
     dibujo.cuadro({
       w: lienzo.width, h: lienzo.height, t: quieto ? 40 : reloj, quieto, vista, cielo, luz: luzDe(cielo), nivel: nivel(), capas, velo, rayos, dist,
-      ...resumen, vias, vias3d, metro: capas.metro ? metro.cuadro({ ms: horaCielo(), dist, foco: vista.foco, ojo: vista.ojo }) : null, casas: capas.edificios ? casas.elegir({ dist, conCentro: conDetalle, ojo: vista.ojo, foco: vista.foco, ve: visor(vista.M), nivel: nivel(), t: () => reloj, quieto }) : [],
+      ...resumen, vias, vias3d, rio, metro: capas.metro ? metro.cuadro({ ms: horaCielo(), dist, foco: vista.foco, ojo: vista.ojo }) : null, casas: capas.edificios ? casas.elegir({ dist, conCentro: conDetalle, ojo: vista.ojo, foco: vista.foco, ve: visor(vista.M), nivel: nivel(), t: () => reloj, quieto }) : [],
     });
     const z = libre();
     marcas.pintar({
@@ -421,6 +423,7 @@ export function crearEscena(lienzo, opciones = {}) {
     casas = null;
     vias = null;
     metro = null;
+    rio = null;
     terreno.poner(null);
   }
 
@@ -458,6 +461,7 @@ export function crearEscena(lienzo, opciones = {}) {
       casas = crearEdificios(g, base, fin.signal);
       vias = crearVias(g, base, fin.signal);
       vias3d = crearVias3d(g, base, fin.signal, terreno);
+      rio = crearRio(g, base, fin.signal, terreno);
       metro = crearCapaMetro(g, base, fin.signal, terreno);
       dibujo.sembrar(casas, base, fin.signal);
       dibujo.vapor();

@@ -131,7 +131,7 @@ void main(){
     `${COLOR}${PINTA_LLUVIA}
 in vec3 p;out vec4 o;uniform sampler2D tFina,tAmplia,tVerde,tValle,tDosel;uniform vec4 uFina,uAmplia;uniform vec3 uVerde;uniform sampler2DArray tFotos;uniform float uFotos;
 ${V3D_SUELO}
-void main(){
+void main(){if(v3dHueco(p.xz))discard;
   vec2 t=uvR(p.xz);vec4 g=texture(tFormas,t);vec3 n;n.xz=g.xy*2.-1.;n.y=sqrt(max(.02,1.-dot(n.xz,n.xz)));
   vec3 v=p-uOjo;float ds=length(v),z=p.y/1.75,cerca=1.-smoothstep(4.,16.,ds);
   float grano=F(p.xz*7.),mancha=F(p.xz*1.3+3.);
@@ -209,7 +209,7 @@ void main(){
   c=neblina(c,v,ds);
   o=vec4(fin(c),1.);}`],
 
-  edificio: [`in vec3 a;in vec4 b;in vec2 g;uniform float uAlza,uSombra;out vec3 p;out vec3 n;out vec2 w;out float s;flat out float alto;
+  edificio: [`${V3D_ARBOL}in vec3 a;in vec4 b;in vec2 g;uniform float uAlza,uSombra;out vec3 p;out vec3 n;out vec2 w;out float s;flat out float alto;
 void main(){
   vec2 m=vec2(${f(RELIEVE.x0)},${f(RELIEVE.z0)})+b.xy*vec2(${f(RELIEVE.ancho)},${f(RELIEVE.alto)}),d=b.zw*6.5535;
   float an=g.x*3.14159265,h=g.y*.255*1.30*uAlza;vec2 e=vec2(cos(an),sin(an)),j=vec2(-e.y,e.x),q=a.xz*d;
@@ -221,7 +221,7 @@ void main(){
   if(uSombra>.5){float y=max(p.y-piso,0.);vec2 cae=-uLuz.xz/max(uLuz.y,.16)*y;p.xz+=cae;p.y=altura(p.xz)+.006;}
   int k=gl_VertexID/6;float cae2=cumbre/max(d.y*.5,1e-4);vec3 l=k==0?normalize(vec3(0,1,-cae2)):k==1?normalize(vec3(0,1,cae2)):gl_VertexID<15?vec3(1,0,0):gl_VertexID<18?vec3(-1,0,0):k==3?vec3(1,0,0):k==4?vec3(-1,0,0):k==5?vec3(0,0,1):vec3(0,0,-1);
   n=vec3(e.x*l.x+j.x*l.z,l.y,e.y*l.x+j.y*l.z);w=vec2(k<5?q.y:q.x,(min(a.y,1.)*g.y*.255+max(a.y-1.,0.)*cumbre/1.3))*1000.;
-  gl_Position=uV*vec4(p,1.);}`,
+  gl_Position=v3dEnLaVia(m)?vec4(2.,2.,2.,1.):uV*vec4(p,1.);}`,
     `${COLOR}${PINTA_LLUVIA}
 in vec3 p;in vec3 n;in vec2 w;in float s;flat in float alto;uniform float uSombra,uFotos;uniform sampler2DArray tFotos;out vec4 o;
 void main(){
@@ -380,7 +380,9 @@ void main(){
   vec2 e=vec2(cos(gi),sin(gi)),j=vec2(-e.y,e.x);float sc=sin(ca),cc=cos(ca);
   vec3 X=vec3(e.x*cc,sc,e.y*cc),Z=vec3(j.x,0.,j.y),Y=cross(Z,X);
   // El corrimiento a la derecha es del sentido de la marcha, no del coche que mira hacia atrás.
-  vec3 c=b.xyz+vec3(-sin(g.y),0.,cos(g.y))*s*(modo>2.5?.0021:.00195);
+  // El tren y el tranvía ya van cada uno por su vía: solo se corren lo que les falta al agrandarse de lejos.
+  float der=modo>2.5?s*.0021:modo>1.5?s*.00195:max(0.,s*.00195-(modo<.5?.0023:.0017));
+  vec3 c=b.xyz+vec3(-sin(g.y),0.,cos(g.y))*der;
   p=c+X*r.x+Y*r.y+Z*r.z;n=normalize(X*nm.x+Y*nm.y+Z*nm.z);q=a;k=vec4(h.rgb,nm.w);w=vec2(modo,h.a);
   gl_Position=uV*vec4(p,1.);gl_Position.z-=.00010*gl_Position.w;}`,
     `${COLOR}${PINTA_LLUVIA}

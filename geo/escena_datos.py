@@ -15,7 +15,10 @@ from pathlib import Path
 
 import numpy as np
 from PIL import Image, ImageDraw
-from scipy.ndimage import distance_transform_edt, median_filter
+from scipy.ndimage import distance_transform_edt, gaussian_filter, gaussian_filter1d, grey_opening, label, maximum, median_filter, uniform_filter
+from scipy.spatial import cKDTree
+
+import rio
 
 REPO = Path(__file__).resolve().parents[1]
 FUENTES = Path(sys.argv[1]) if len(sys.argv) > 1 else REPO.parent
@@ -27,12 +30,51 @@ CUADROS = 24                                         # 24 x 24 cuadros de unos 3
 TX, TY = 1184, 1972                                  # primer cuadro terrarium z12 (columna, fila)
 
 
+def limpiar(a):
+    """La fuente es de superficie: en el fondo del valle quedan jorobas angostas que son edificios y copas. En la rejilla de
+    38 m se quita lo que sobresale de una apertura de 650 m, solo donde hay construcción y si no pasa de 35 m (un cerro pasa
+    y se deja entero). Junto al río canalizado el perfil se empareja para que las dos orillas queden parejas."""
+    n = 2**12 * 256
+    lon = (TX * 256 + np.arange(a.shape[1])) / n * 360 - 180
+    lat = np.degrees(np.arctan(np.sinh(math.pi * (1 - 2 * (TY * 256 + np.arange(a.shape[0])) / n))))
+    x, z = np.meshgrid((lon - L0) * KX, (B1 - lat) * KZ)
+    frac = uniform_filter(rio.construido(FUENTES)(x, z), 5)
+    peso = gaussian_filter(np.clip((frac - 0.2) / 0.2, 0, 1) * (a < 1900), 2)
+    sobra = a - grey_opening(a, size=17)
+    marcas, cuantas = label(sobra > 12)
+    alto = np.r_[0, maximum(sobra, marcas, np.arange(1, cuantas + 1))] > 35
+    cerro = gaussian_filter(alto[marcas].astype(float), 1) > 0.05
+    peso = np.where(cerro, 0, peso)
+    # En ladera la apertura se comería los filos entre quebradas: donde el suelo abierto pasa de un 14 % no se toca.
+    pend = np.hypot(*np.gradient(gaussian_filter(a - sobra, 4))) / 38.2
+    peso = peso * np.clip((0.14 - pend) / 0.04, 0, 1)
+    b = a - sobra * peso
+    print(f"relieve limpio: {int((a - b > 3).sum())} puntos bajan más de 3 m, máximo {float((a - b).max()):.1f} m")
+    # Orillas: hacia el perfil suavizado del propio eje, hasta 60 m entero y desvanecido a 150 m, sin mover más de 10 m.
+    P, Z = [], []
+    for p, _, c in rio.rio_medellin(FUENTES):
+        lo, la = p[:, 0] / KX + L0, B1 - p[:, 1] / KZ
+        i = np.clip((lo + 180) / 360 * n - TX * 256, 0, a.shape[1] - 1.001)
+        j = np.clip((1 - np.arcsinh(np.tan(np.radians(la))) / math.pi) / 2 * n - TY * 256, 0, a.shape[0] - 1.001)
+        h = b[j.astype(int), i.astype(int)]
+        h = gaussian_filter1d(median_filter(h, 41, mode="nearest"), 15, mode="nearest")
+        P.append(p[c])
+        Z.append(h[c])
+    P, Z = np.concatenate(P), np.concatenate(Z)
+    d, k = cKDTree(P).query(np.c_[x.ravel(), z.ravel()], distance_upper_bound=150, workers=-1)
+    s = np.flatnonzero(np.isfinite(d))
+    w = np.clip((150 - d[s]) / 90, 0, 1)
+    b.ravel()[s] += np.clip(Z[k[s]] - b.ravel()[s], -10, 10) * w
+    return b
+
+
 def relieve():
     """PNG 920x808: altura en metros = (R*256+G)/16. Se redondea a 0,25 m para que comprima mejor."""
     def cuadro(x, y):
         c = np.asarray(Image.open(FUENTES / "_fuentes-relieve" / f"{x}-{y}.png").convert("RGB"), dtype=np.float64)
         return c[..., 0] * 256 + c[..., 1] + c[..., 2] / 256 - 32768
     a = np.block([[cuadro(x, y) for x in range(TX, TX + 9)] for y in range(TY, TY + 8)])
+    a = limpiar(a)
     n, W, H = 2**12 * 256, 920, 808
     lo, la = np.linspace(L0, L1, W), np.linspace(B1, B0, H)
     px = (lo + 180) / 360 * n - TX * 256
@@ -48,6 +90,7 @@ def relieve():
     print(f"picos corregidos: {int(malos.sum())}")
     u = (np.round(h * 4) * 4).astype("u2")
     Image.fromarray(np.dstack([u >> 8, u & 255, np.zeros_like(u)]).astype("u1")).save(SALIDA / "relieve.png", optimize=True)
+    shutil.copy(SALIDA / "relieve.png", REPO / "geo" / "relieve_base.png")   # el suelo antes de corredor.py
     d = np.asarray(Image.open(SALIDA / "relieve.png"), dtype=np.float64)
     err = np.abs((d[..., 0] * 256 + d[..., 1]) / 16 - h).max()
     print(f"relieve: {W}x{H}, {h.min():.1f} a {h.max():.1f} m, error maximo al decodificar {err:.3f} m")
@@ -71,9 +114,13 @@ def agua(S, Z):
     xy = lambda g: [((p["lon"] - L0) / (L1 - L0) * S, (B1 - p["lat"]) / (B1 - B0) * Z) for p in g if p]
     gr = lambda p: [(x * E3, y * E3) for x, y in p]
     leer = lambda n: json.load(open(FUENTES / "_fuentes-osm" / "agua" / f"{n}.json", encoding="utf8"))["elements"]
-    for e in leer("quebradas"):
-        d.line(gr(xy(e["geometry"])), fill=150, width=E3)
-        corre(xy(e["geometry"]), 3)
+    # Las tapadas (tunnel o deducidas bajo manzanas) no llevan agua en la superficie.
+    tapadas = rio.quebradas(FUENTES)
+    for q in tapadas[0]:
+        p = [(x / ((L1 - L0) * KX) * S, z / ((B1 - B0) * KZ) * Z) for x, z in q]
+        d.line(gr(p), fill=150, width=E3)
+        corre(p, 3)
+    rio.escribir(FUENTES, tapadas)
     for e in leer("rios"):
         n = e["tags"].get("name", "")
         # Cauca unos 120 m, Medellin (Aburra) unos 40 m, los demas menos: aqui un punto son unos 30 m
@@ -106,6 +153,14 @@ def agua(S, Z):
     return im, Image.fromarray(a)
 
 
+def en_la_montana(e):
+    """Un túnel largo va por dentro del cerro: no se pinta como calle encima (ni le quita los árboles a la ladera)."""
+    if e["tags"].get("tunnel", "no") in ("no", "building_passage", "culvert"):
+        return False
+    g = [p for p in e["geometry"] if p]
+    return sum(math.hypot((b["lon"] - a["lon"]) * KX, (b["lat"] - a["lat"]) * KZ) for a, b in zip(g, g[1:])) > 200
+
+
 def calles():
     """Textura de dos canales. Rojo: 255 vias principales, 185 secundarias, 105 resto. Verde: agua. Azul: hacia donde corre (0 a 255 = una vuelta; 0 = sin rumbo). Norte arriba, misma caja."""
     S = 2680
@@ -117,6 +172,7 @@ def calles():
     for a in ("calles.json", "occidente/calles-1.json", "occidente/calles-2.json"):
         for e in json.load(open(FUENTES / "_fuentes-osm" / a, encoding="utf8"))["elements"]:
             vistas[e["id"]] = e
+    vistas = {i: e for i, e in vistas.items() if not en_la_montana(e)}
     for e in vistas.values():
         t = e["tags"]["highway"]
         k = 2 if t.split("_")[0] in ("motorway", "trunk", "primary") else 1 if t in ("secondary", "tertiary") else 0
@@ -323,6 +379,19 @@ def sobre_riel(f):
     return fuera
 
 
+def de_estacion(f):
+    """Marca las construcciones que son una estacion del Metro (lista de estaciones-modelo.json): la pagina ya dibuja la
+    estacion. No traen identificador, asi que se reconocen por centro y medidas."""
+    ruta = FUENTES / "_fuentes-metro" / "estaciones-modelo.json"
+    lista = [c for e in json.loads(ruta.read_text(encoding="utf8"))["quitar"]["por_estacion"].values() for c in e["cajas"]]
+    b = np.array([v[:4] for v in f])
+    fuera = np.zeros(len(b), bool)
+    for c in lista:                                  # el modelo mide desde -75.55, 6.25 (docs/escena/geo.js)
+        x, z = c["x"] + (-75.55 - L0) * KX, c["z"] + (B1 - 6.25) * KZ
+        fuera |= (np.hypot(b[:, 0] - x, b[:, 1] - z) < 2) & (abs(b[:, 2] - c["largo"]) < 0.3) & (abs(b[:, 3] - c["ancho"]) < 0.3)
+    return fuera
+
+
 def edificios():
     """Cajas de 10 bytes: x, z (u16 sobre toda la caja), largo, ancho (u16, dm), giro, altura (u8, m)."""
     vistos, f, fuera = set(), [], 0
@@ -365,6 +434,12 @@ def edificios():
     print(f"catastro {n0}, osm {n1 - n0}, microsoft {len(f) - n1}, en total {len(f)}")
     riel = sobre_riel(f)
     f = [v for v, r in zip(f, riel) if not r]
+    estacion = de_estacion(f)
+    f = [v for v, r in zip(f, estacion) if not r]
+    print(f"estaciones del metro dibujadas como construccion: {int(estacion.sum())} quitadas")
+    cauce = rio.dentro_del_cauce(FUENTES, [v[0] for v in f], [v[1] for v in f])
+    f = [v for v, r in zip(f, cauce) if not r]
+    print(f"dentro del cauce: {int(cauce.sum())} quitados")
     print(f"sobre la via del metro: {int(riel.sum())} quitados")
     f.sort(key=lambda v: -v[7] * v[5])
     F = np.array(f)
@@ -404,6 +479,6 @@ def edificios():
 
 if __name__ == "__main__":
     SALIDA.mkdir(parents=True, exist_ok=True)
+    edificios()   # va primero: calles() los lee para saber qué quebradas van tapadas
     relieve()
     calles()   # tambien escribe vias/
-    edificios()

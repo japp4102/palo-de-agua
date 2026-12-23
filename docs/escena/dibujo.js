@@ -351,6 +351,7 @@ export function crearDibujo(g, terreno) {
         triangulos += b.cuenta / 3;
       }
 
+      e.rio?.dibujar(e, programa); // antes de las vías 3D: los puentes van encima
       e.vias3d?.dibujar(e, programa);
 
       if (e.luz.color[1] > 0.1) {
@@ -379,6 +380,11 @@ export function crearDibujo(g, terreno) {
         gl.bindVertexArray(e.metro.quietas.v);
         gl.drawArraysInstanced(gl.TRIANGLES, 0, 36, e.metro.quietas.n);
         triangulos += e.metro.quietas.n * 12;
+        if (e.metro.finas?.n) {
+          gl.bindVertexArray(e.metro.finas.v);
+          gl.drawArraysInstanced(gl.TRIANGLES, 0, 36, e.metro.finas.n);
+          triangulos += e.metro.finas.n * 12;
+        }
         programa('coche', e);
         for (const m of Object.values(e.metro.moviles)) {
           if (!m.n) continue;

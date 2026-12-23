@@ -62,9 +62,12 @@ test('pendiente longitudinal dentro del tope de cada clase', () => {
     if (s.largo < 20) continue; // en tramos cortos pesa el redondeo de la cota (1/16 m)
     const k = s.a.clase; const tope = TOPE[k];
     total[k] += s.largo;
-    if (Math.abs(s.b.y - s.a.y) / s.largo > tope + 0.012) sobre[k] += s.largo;
+    // Se puede pasar el tope en tramos cortos (hasta vez y media, hasta secundaria) antes que rellenar o cortar de más.
+    const pend = Math.abs(s.b.y - s.a.y) / s.largo;
+    if (pend > tope + 0.012) sobre[k] += s.largo;
+    if (pend > tope * 1.5 + 0.03) assert.fail(`clase ${k}: ${(100 * pend).toFixed(1)} %`);
   }
-  for (let k = 0; k < 6; k += 1) if (total[k]) assert.ok(sobre[k] / total[k] < 0.015, `clase ${k}: ${(100 * sobre[k]) / total[k]} % sobre el tope`);
+  for (let k = 0; k < 6; k += 1) if (total[k]) assert.ok(sobre[k] / total[k] < 0.03, `clase ${k}: ${(100 * sobre[k]) / total[k]} % sobre el tope`);
 });
 
 test('curvas verticales: el cambio de pendiente cada 20 m es suave, también en bocas y estribos', () => {
@@ -92,10 +95,10 @@ test('curvas verticales: el cambio de pendiente cada 20 m es suave, también en 
   assert.ok(todo.at(-1) < 10.5, `máximo ${todo.at(-1)}`);
 });
 
-test('peralte: tope de 8 %, y en curva cerrada el borde bajo queda del lado del centro', () => {
+test('peralte: tope de 8 % (6 % en terciarias y menores), y en curva cerrada el borde bajo queda del lado del centro', () => {
   let bien = 0; let mal = 0;
   for (const t of tiras) {
-    for (const p of t) assert.ok(Math.abs(p.izq) <= 0.0801 && Math.abs(p.der) <= 0.0801);
+    for (const p of t) { const tope = p.clase >= 4 ? 0.0601 : 0.0801; assert.ok(Math.abs(p.izq) <= tope && Math.abs(p.der) <= tope, `${p.clase}: ${p.izq} ${p.der}`); }
     for (let i = 1; i < t.length - 1; i += 1) {
       const [a, b, c] = [t[i - 1], t[i], t[i + 1]];
       const [ab, bc] = [Math.hypot(b.x - a.x, b.z - a.z), Math.hypot(c.x - b.x, c.z - b.z)];
@@ -220,7 +223,7 @@ test('túneles: por debajo del terreno, rectos entre bocas y con el largo conoci
   const centro = segmentos.filter((s) => s.a.tunel && Math.hypot(s.a.x - x, s.a.z - z) < 400);
   assert.ok(centro.length > 0);
   for (const s of centro) assert.ok(suelo(s.a.x, s.a.z) - s.a.y > 100);
-  assert.ok(indice.bocas.length > 60);
+  assert.ok(indice.bocas.length > 50);
   for (const [bx, bz, by, rumbo] of indice.bocas) {
     assert.ok(rumbo >= 0 && rumbo < 360);
     assert.ok(Math.abs(by - suelo(bx, bz)) < 80);
@@ -239,12 +242,12 @@ const recta = (f = 0) => [punto(0, 1 | f), punto(0.05, f), punto(0.1, f)];
 const Y = 2000 * 1.75 / 1000;
 const vertices = (m) => Array.from({ length: m.datos.length / 15 }, (_, i) => m.datos.subarray(i * 15, i * 15 + 15));
 
-test('la escena arma un corte sin valores rotos y anota cuánto suelo hay encima', () => {
+test('la escena arma un corte sin valores rotos y abre el suelo donde va', () => {
   const m = armar([recta()], [], { paso: 0.012, berma: [1.8], suelo: () => Y + 0.02 });
   assert.ok(m.visibles > 0);
   assert.ok(m.datos.every(Number.isFinite));
   const calzada = vertices(m).slice(0, m.visibles).filter((v) => v[7] === 0);
-  assert.ok(calzada.every((v) => v[14] > 0.018 && v[14] < 0.025), 'profundidad que se adelanta');
+  assert.ok(m.hueco > 0, 'el suelo se abre');
   assert.ok(calzada.every((v) => Math.abs(v[1] - Y) < 0.001), 'la calzada queda en su cota, no en la del suelo');
 });
 
@@ -252,6 +255,7 @@ test('la escena no dibuja nada a lo largo de un túnel', () => {
   const m = armar([recta(4)], [], { paso: 0.012, berma: [1.8], suelo: () => Y + 0.1 });
   assert.equal(m.visibles, 0);
   assert.equal(m.borra, 0);
+  assert.equal(m.hueco, 0);
 });
 
 test('un puente lleva tablero y barandas, sin talud', () => {
@@ -260,6 +264,9 @@ test('un puente lleva tablero y barandas, sin talud', () => {
   assert.ok(tipos.has(0) && tipos.has(4) && tipos.has(5));
   assert.ok(!tipos.has(2) && !tipos.has(3));
   assert.ok(m.limpia > 0 && m.sombra > 0);
+  assert.equal(m.hueco, 0, 'bajo un puente el suelo sigue entero');
+  const hundido = armar([recta(2)], [], { paso: 0.012, berma: [1.8], suelo: () => Y + 0.02 });
+  assert.ok(hundido.hueco > 0, 'si el suelo tapa el tablero, se abre');
 });
 
 test('todos los cuadros publicados se pueden armar', () => {
@@ -285,4 +292,90 @@ test('el peralte: un borde de la calzada queda más alto que el otro, lo que dic
 
 test('la escena encuentra lejos.png', () => {
   assert.ok(statSync(url(`${CARPETA}lejos.png`)).size > 10000);
+});
+
+// --- criterio civil ---
+const EJES = JSON.parse(readFileSync(url('pruebas/fixtures/ejes-troncales.json'), 'utf8')).ejes;
+/** Cambios de sube a baja (o al revés) de más de 3 m. */
+function ondas(y) {
+  let sentido = 0; let n = 0; let min = y[0]; let max = y[0];
+  for (const v of y) {
+    if (sentido >= 0 && v > max) max = v;
+    if (sentido <= 0 && v < min) min = v;
+    if (sentido >= 0 && max - v > 3) { n += sentido === 1; sentido = -1; min = v; } else if (sentido <= 0 && v - min > 3) { n += sentido === -1; sentido = 1; max = v; }
+  }
+  return n;
+}
+function cercaDe(lineas) {
+  const celdas = new Set();
+  for (const l of lineas) for (let i = 1; i < l.length; i += 1) {
+    const n = Math.ceil(Math.hypot(l[i][0] - l[i - 1][0], l[i][1] - l[i - 1][1]) / 5) || 1;
+    for (let k = 0; k <= n; k += 1) celdas.add(`${Math.round((l[i - 1][0] + ((l[i][0] - l[i - 1][0]) * k) / n) / 8)},${Math.round((l[i - 1][1] + ((l[i][1] - l[i - 1][1]) * k) / n) / 8)}`);
+  }
+  return (p) => [-1, 0, 1].some((i) => [-1, 0, 1].some((j) => celdas.has(`${Math.round(p.x / 8) + i},${Math.round(p.z / 8) + j}`)));
+}
+
+test('ondas: cambios de sube a baja de más de 3 m por km dentro de la meta', () => {
+  const metas = { 'Autopista Sur': 0.3, 'Avenida Regional': 0.3, 'Autopista Medellín - Bogotá': 0.6, 'Autopista Bello - El Hatillo': 0.6 };
+  const clave = (p) => `${Math.round(p.x / 3)},${Math.round(p.z / 3)}`;
+  for (const [nombre, meta] of Object.entries(metas)) {
+    const toca = cercaDe(EJES[nombre]);
+    const usa = tiras.filter((t) => t[0].clase === 0 && t.filter(toca).length / t.length > 0.9);
+    const inicios = new Map(); usa.forEach((t) => inicios.set(clave(t[0]), [...(inicios.get(clave(t[0])) ?? []), t]));
+    const fines = new Set(usa.map((t) => clave(t.at(-1)))); const vistas = new Set();
+    let largo = 0; let n = 0;
+    for (const primera of [...usa].sort((a, b) => fines.has(clave(a[0])) - fines.has(clave(b[0])))) {
+      if (vistas.has(primera)) continue;
+      vistas.add(primera); const c = [...primera];
+      for (let s; (s = (inicios.get(clave(c.at(-1))) ?? []).find((t) => !vistas.has(t)));) { vistas.add(s); c.push(...s.slice(1)); }
+      const d = [0]; for (let i = 1; i < c.length; i += 1) d.push(d[i - 1] + Math.hypot(c[i].x - c[i - 1].x, c[i].z - c[i - 1].z));
+      if (d.at(-1) < 60) continue;
+      const y = []; let i = 1;
+      for (let m = 0; m < d.at(-1); m += 20) { while (i < d.length - 1 && d[i] < m) i += 1; y.push(c[i - 1].y + ((c[i].y - c[i - 1].y) * (m - d[i - 1])) / Math.max(1e-9, d[i] - d[i - 1])); }
+      largo += d.at(-1); n += ondas(y);
+    }
+    assert.ok(largo > 20000, `${nombre}: ${largo} m`);
+    assert.ok(n / (largo / 1000) <= meta, `${nombre}: ${(n / (largo / 1000)).toFixed(2)} por km`);
+  }
+});
+
+test('sin terraplenes gigantes: por encima de 15 m la vía va en viaducto', () => {
+  let n = 0; let altos = 0;
+  for (const t of tiras) for (const p of t) if (!p.puente && !p.tunel) { n += 1; if (p.y - suelo(p.x, p.z) > 17) altos += 1; }
+  assert.ok(altos / n < 0.004, `${altos} de ${n}`);
+});
+
+test('portales solo con ladera encima y túneles gemelos con un frontal', () => {
+  let gemelas = 0;
+  for (const [x, z, y, rumbo, , , sep] of indice.bocas) {
+    const r = (rumbo * Math.PI) / 180;
+    assert.ok(suelo(x + Math.sin(r) * 12, z - Math.cos(r) * 12) - y > 3, `${x} ${z}`);
+    if (sep > 0) { gemelas += 1; assert.ok(sep < 40); }
+  }
+  assert.ok(gemelas >= 3, `${gemelas}`);
+});
+
+test('pilas fuera del agua, y el túnel largo no se pinta como calle sobre el cerro', () => {
+  const C = png(readFileSync(url('docs/geo/calles.png')));
+  const pix = (x, z, c) => C.rgba[(Math.min(C.alto - 1, Math.floor((z / ALTO) * C.alto)) * C.ancho + Math.min(C.ancho - 1, Math.floor((x / ANCHO) * C.ancho))) * C.canales + c];
+  const pilas = tiras.flat().filter((p) => p.pila);
+  const mojadas = pilas.filter((p) => pix(p.x, p.z, 1) > 200).length;
+  assert.ok(pilas.length > 200 && mojadas / pilas.length < 0.02, `${mojadas} de ${pilas.length}`);
+  const [, , , , lat, lon] = indice.obras.find((o) => o[1] === 'Túnel Santa Elena');
+  assert.ok(pix((lon - L0) * 110600, (B1 - lat) * 111200, 0) < 105);
+});
+
+test('baranda y tablero van en metros reales, sin estirar', () => {
+  const m = armar([recta(2)], [], { paso: 0.012, berma: [1.8], suelo: () => Y - 0.03 });
+  const altos = vertices(m).slice(0, m.visibles).filter((v) => v[7] === 4 || v[7] === 5).map((v) => v[1]);
+  assert.ok(Math.abs(Math.max(...altos) - Math.min(...altos) - 0.0028) < 2e-4, `${Math.max(...altos) - Math.min(...altos)}`);
+});
+
+test('sin escalones entre extremos de vía que casi se tocan', () => {
+  const E = tiras.flatMap((t) => [t[0], t.at(-1)]).filter((p) => !p.puente && !p.tunel).sort((a, b) => a.x - b.x);
+  const malos = [];
+  for (let i = 0; i < E.length; i += 1) for (let j = i + 1; j < E.length && E[j].x - E[i].x < 3; j += 1) {
+    if (Math.hypot(E[j].x - E[i].x, E[j].z - E[i].z) < 3 && Math.abs(E[j].y - E[i].y) > 3) malos.push([E[i].x, E[i].z, E[j].y - E[i].y]);
+  }
+  assert.equal(malos.length, 0, JSON.stringify(malos.slice(0, 4)));
 });

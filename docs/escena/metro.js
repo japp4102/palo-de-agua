@@ -1,9 +1,10 @@
 // El sistema Metro en la escena: vías, viaductos, torres y cables quietos, y los vehículos según el horario.
 // Los modelos son cajas propias a escala, sin logos: en el mapa se agrandan un poco de lejos para que se vean.
+import { bajarCable, cajasDeEstaciones, puntosDeRiel } from './andenes.js';
 import { pedir } from './pedir.js';
 import { BUS, carril, crearMetro } from '../metro.js';
 import { FORMACION, MALLAS } from './coches.js';
-import { RELIEVE, aX, aZ } from './geo.js';
+import { EXAGERACION, RELIEVE, aX, aZ } from './geo.js';
 
 const FLOTANTES = 12; // x y z, medio largo, medio ancho, medio alto, giro, cabeceo, r g b, tipo
 export const TIPO = Object.freeze({ concreto: 0, linea: 1, vehiculo: 2, cable: 3 });
@@ -12,7 +13,13 @@ const rgb = (h) => [1, 3, 5].map((i) => (parseInt(h.slice(i, i + 2), 16) / 255) 
 const MODO = { tren: 0, tranvia: 1, bus: 2, cable: 3 };
 const LARGO = { trenPunta: 11.15, trenMedio: 11.15, tranviaPunta: 3.8, tranviaMedio: 3.8, busFrente: 4.9, busCola: 3.8, cabina: 1.25 };
 const TOPES = 900; // coches de cada malla
-const E = 1.75;
+const CERCA = 2.5; // km de la cámara al foco: más lejos no se dibujan columnas ni paredes de estación
+const E = EXAGERACION;
+const M = E / 1000; // un metro de altura, en unidades de la escena
+const TABLERO = 1.2; // m de espesor (supuesto)
+export const RIEL_TRAM = 0.1; // m del riel sobre el suelo: el tranvía va pegado a la calle
+/** Medio ancho del tablero de cada vía, en km: juntas cubren la separación que traen en OpenStreetMap. */
+const VIA = { tren: 0.0024, tranvia: 0.0018 };
 
 /** Todo el recorrido de trenes y tranvía, también en viaducto, con el mismo registro de las calles: ahí no nacen árboles. */
 export const rielesDe = (lista) => {
@@ -25,11 +32,34 @@ export const rielesDe = (lista) => {
   return new Uint8Array(d.buffer);
 };
 
+/** Metros donde se muestrea un trazo: todos sus vértices y, entre ellos, cada `cada` metros. Así no se cortan las esquinas. */
+export const muestras = (t, cada) => [...t.slice(1).flatMap((b, j) => { const c = Math.ceil((b.m - t[j].m) / cada); return Array.from({ length: c }, (_, k) => t[j].m + ((b.m - t[j].m) * k) / c); }), t.at(-1).m];
+
+/** Cota del tablero en la escena: la calculada y, mientras solo está el relieve ligero, nunca metida en el suelo. */
+export const cotaTablero = (rasante, suelo) => Math.max((rasante * EXAGERACION) / 1000, suelo + (0.3 * EXAGERACION) / 1000);
+
+/** Menos cajas de tablero: salta los puntos que no se apartan más de `holgura` de la recta entre los que quedan. */
+export function rectos(p, holgura) {
+  const r = [p[0]];
+  let a = 0;
+  for (let b = 2; b < p.length; b += 1) {
+    const d = ['x', 'y', 'z'].map((k) => p[b][k] - p[a][k]); const l2 = d[0] ** 2 + d[1] ** 2 + d[2] ** 2 || 1;
+    for (let i = a + 1; i < b; i += 1) {
+      const v = ['x', 'y', 'z'].map((k) => p[i][k] - p[a][k]); const u = (v[0] * d[0] + v[1] * d[1] + v[2] * d[2]) / l2;
+      if (Math.hypot(v[0] - u * d[0], v[1] - u * d[1], v[2] - u * d[2]) > holgura || Math.hypot(...d) > 0.2) { a = b - 1; r.push(p[a]); break; }
+    }
+  }
+  r.push(p.at(-1));
+  return r;
+}
+
 export function crearCapaMetro(g, base, cancelar, terreno) {
   const { gl } = g;
   let metro = null;
   let falla = false;
   let quietas = null;
+  let finas = null; // columnas y paredes de estación: solo de cerca
+  let andenes = null;
   let moviles = null;
   let caminos = null;
   let relieveDe = null;
@@ -40,7 +70,9 @@ export function crearCapaMetro(g, base, cancelar, terreno) {
 
   (async () => {
     try {
-      metro = crearMetro(await pedir(`${base}metro.json`, { signal: cancelar }, (r) => r.json()));
+      const [d, e] = await Promise.all(['metro', 'andenes'].map((n) => pedir(`${base}${n}.json`, { signal: cancelar }, (r) => r.json())));
+      andenes = e;
+      metro = crearMetro(d);
     } catch { falla = true; }
   })();
 
@@ -63,52 +95,26 @@ export function crearCapaMetro(g, base, cancelar, terreno) {
         }
         return { linea, p };
       }
-      const fin = t.at(-1).m; const n = Math.ceil(fin / 45);
-      // El bus sigue cada vértice de su calle; repartir puntos parejos le cortaría las esquinas.
-      const metros = linea.modo !== 'bus' ? Array.from({ length: n + 1 }, (_, k) => (fin * k) / n)
-        : [...t.slice(1).flatMap((b, j) => { const c = Math.ceil((b.m - t[j].m) / 15); return Array.from({ length: c }, (_, k) => t[j].m + ((b.m - t[j].m) * k) / c); }), fin];
+      const metros = muestras(t, linea.modo === 'bus' ? 15 : linea.modo === 'tren' ? 25 : 5);
       const p = metros.map((m) => {
         const q = metro.en(i, m);
-        const alto = t[q.i].alto && t[Math.min(q.i + 1, t.length - 1)].alto;
-        return { m, x: aX(q.lon), z: aZ(q.lat), y0: suelo(q), alza: alto ? 0.0085 * E : 0, calle: t[q.i].calle };
-      });
-      const ancho = linea.modo === 'tren' ? 5 : 2;
-      p.forEach((q, k) => {
-        let s = 0; let a = 0; let c = 0;
-        for (let j = Math.max(0, k - ancho); j <= Math.min(p.length - 1, k + ancho); j += 1) { s += p[j].y0; a += p[j].alza; c += 1; }
-        q.liso = s / c; q.sube = a / c;
+        return { m, x: aX(q.lon), z: aZ(q.lat), y0: suelo(q), calle: t[q.i].calle };
       });
       return { linea, p };
     });
-    // Ida y vuelta comparten eje: el punto medio entre los dos trazos. Cada vehículo se corre a su derecha al dibujarse.
-    for (let i = 0; i + 1 < caminos.length; i += 2) {
-      if (caminos[i].linea.modo === 'bus') continue;
-      const [a, b] = [caminos[i].p.map((q) => [q.x, q.z]), caminos[i + 1].p.map((q) => [q.x, q.z])];
-      const alEje = (p, otro) => p.forEach((q) => {
-        let mejor = [0.04, q.x, q.z];
-        for (let k = 0; k + 1 < otro.length; k += 1) {
-          const [ax, az] = otro[k]; const [bx, bz] = otro[k + 1]; const l2 = (bx - ax) ** 2 + (bz - az) ** 2;
-          const u = l2 ? Math.max(0, Math.min(1, ((q.x - ax) * (bx - ax) + (q.z - az) * (bz - az)) / l2)) : 0;
-          const [x, z] = [ax + (bx - ax) * u, az + (bz - az) * u]; const d = Math.hypot(q.x - x, q.z - z);
-          if (d < mejor[0]) mejor = [d, x, z];
-        }
-        q.x = (q.x + mejor[1]) / 2; q.z = (q.z + mejor[2]) / 2;
-      });
-      alEje(caminos[i].p, b); alEje(caminos[i + 1].p, a);
-    }
-    // La altura sale de la malla que se dibuja y ya sobre el eje: si no, el suelo tapa la vía por tramos.
-    for (const { linea, p } of caminos) {
-      if (linea.modo === 'cable') continue;
-      const lado = linea.modo === 'tren' ? 0.0045 : 0.0032;
+    let rieles = null;
+    // Los trenes van a su rasante, con cada sentido por su vía. El bus rueda sobre la calzada pintada en el suelo.
+    caminos.forEach(({ linea, p }, i) => {
+      // Los cables van después de los trenes en la lista: aquí los rieles ya tienen su altura.
+      if (linea.modo === 'cable') { caminos[i].p = bajarCable(p, andenes.cable.filter((e) => e[0] === linea.id), (x, z) => terreno.enMalla(x, z), rieles ??= puntosDeRiel(caminos)); return; }
       p.forEach((q, k) => {
+        if (linea.modo === 'tranvia') { q.y = terreno.enMalla(q.x, q.z) + RIEL_TRAM * M; q.alto = RIEL_TRAM * M; return; }
+        if (linea.modo !== 'bus') { q.y = cotaTablero(metro.altura(i, q.m, terreno.salto), terreno.enMalla(q.x, q.z)); q.alto = q.y - terreno.enMalla(q.x, q.z); return; }
         const a = p[Math.max(0, k - 1)]; const b = p[Math.min(p.length - 1, k + 1)]; const h = Math.hypot(b.x - a.x, b.z - a.z) || 1;
-        const [nx, nz] = [(-(b.z - a.z) / h) * lado, ((b.x - a.x) / h) * lado];
-        let suelo = q.y0;
-        for (const [o, u] of [[q, 0], [a, 0.25], [a, 0.5], [b, 0.25], [b, 0.5]]) for (const s of [-1, 0, 1]) suelo = Math.max(suelo, terreno.enMalla(q.x + (o.x - q.x) * u + nx * s, q.z + (o.z - q.z) * u + nz * s));
-        // El bus rueda sobre la calzada pintada en el suelo: sin la altura de la vía, que de lado lo mostraba corrido.
-        q.y = linea.modo === 'bus' ? [-1, 0, 1].reduce((y, s) => Math.max(y, terreno.enMalla(q.x + nx * s, q.z + nz * s)), q.y0) + 0.0003 : Math.max(q.liso + q.sube, suelo + q.sube) + 0.002;
+        const [nx, nz] = [(-(b.z - a.z) / h) * 0.0032, ((b.x - a.x) / h) * 0.0032];
+        q.y = [-1, 0, 1].reduce((y, s) => Math.max(y, terreno.enMalla(q.x + nx * s, q.z + nz * s)), q.y0) + 0.0003;
       });
-    }
+    });
     const v = [];
     const caja = (x, y, z, l, a, h, giro, cab, c, tipo) => v.push(x, y, z, l, a, h, giro, cab, ...c, tipo);
     const tramo = (a, b, ancho, alto, baja, c, tipo) => {
@@ -121,33 +127,39 @@ export function crearCapaMetro(g, base, cancelar, terreno) {
       if (linea.modo === 'cable') {
         if (i % 2) return;
         for (let k = 0; k + 1 < p.length; k += 1) tramo(p[k], p[k + 1], 0.00006, 0.00006, 0, c, TIPO.cable);
-        for (const q of p.slice(1, -1)) { const y0 = terreno.enXZ(q.x, q.z); caja(q.x, (q.y + y0) / 2, q.z, 0.0009, 0.0009, Math.max(0.002, (q.y - y0) / 2), 0, 0, [0.5, 0.52, 0.55], TIPO.concreto); }
+        for (const q of p.slice(1, -1).filter((q) => q.torre)) { const y0 = terreno.enXZ(q.x, q.z); caja(q.x, (q.y + y0) / 2, q.z, 0.0009, 0.0009, Math.max(0.002, (q.y - y0) / 2), 0, 0, [0.5, 0.52, 0.55], TIPO.concreto); }
         return;
       }
-      const ancho = linea.modo === 'tren' ? 0.0045 : 0.0032;
-      for (let k = 0; k + 1 < p.length; k += 1) {
-        tramo(p[k], p[k + 1], ancho, 0.0006 * E, 0.0006 * E, [0.42, 0.42, 0.42], TIPO.concreto);
-        tramo(p[k], p[k + 1], ancho * 0.16, 0.0003, -0.0001, c, TIPO.linea);
-        if (p[k].alza && k % 1 === 0) caja(p[k].x, (p[k].y + p[k].y0) / 2 - 0.001, p[k].z, 0.0011, 0.0011, Math.max(0.0005, (p[k].y - p[k].y0) / 2 - 0.0006), 0, 0, [0.46, 0.45, 0.43], TIPO.concreto);
+      const ancho = VIA[linea.modo];
+      const tranvia = linea.modo === 'tranvia';
+      const s = rectos(p, (tranvia ? 0.08 : 0.25) * M);
+      for (let k = 0; k + 1 < s.length; k += 1) {
+        // A poca altura el tablero baja hasta el suelo, como terraplén; el tranvía siempre, porque va en la calle.
+        // El terraplén baja hasta el punto más alto sobre el suelo de todos los que junta el tramo: no deja huecos debajo.
+        const h = p.slice(p.indexOf(s[k]), p.indexOf(s[k + 1]) + 1).reduce((m, q) => Math.max(m, q.alto), 0);
+        const lleno = h > TABLERO * M && h < 2.5 * M;
+        const medio = (tranvia ? 0.25 * M : lleno ? h : TABLERO * M) / 2; // el tranvía no lleva tablero, solo la franja del riel
+        tramo(s[k], s[k + 1], ancho, medio, medio, [0.42, 0.42, 0.42], TIPO.concreto);
+        tramo(s[k], s[k + 1], ancho * 0.16, 0.0003, -0.0001, c, TIPO.linea);
       }
     });
-    // Estaciones de tren y cable: un andén cubierto.
-    const vistas = new Set();
-    for (const e of metro.estaciones) {
-      const l = [...e.lineas].map((k) => metro.lineas[k]).find((q) => q.modo === 'tren' || q.modo === 'cable');
-      if (!l || vistas.has(`${e.nombre}${l.id}`)) continue;
-      vistas.add(`${e.nombre}${l.id}`);
-      const cam = caminos[metro.lineas.indexOf(l) * 2].p;
-      const x = aX(e.lon); const z = aZ(e.lat);
-      let k = 0; cam.forEach((q, j) => { if (Math.hypot(q.x - x, q.z - z) < Math.hypot(cam[k].x - x, cam[k].z - z)) k = j; });
-      const a = cam[Math.max(0, k - 1)]; const b = cam[Math.min(cam.length - 1, k + 1)];
-      const tren = l.modo === 'tren'; const y = cam[k].y + (tren ? 0.0075 * E : 0.004 * E);
-      caja(cam[k].x, y, cam[k].z, tren ? 0.034 : 0.012, tren ? 0.0085 : 0.007, 0.0006 * E, Math.atan2(b.z - a.z, b.x - a.x), 0, [0.72, 0.72, 0.70], TIPO.concreto);
-      const y0 = terreno.enXZ(cam[k].x, cam[k].z);
-      caja(cam[k].x, (y0 + cam[k].y) / 2 - 0.001, cam[k].z, tren ? 0.030 : 0.010, tren ? 0.0068 : 0.006, Math.max(0.0008, (cam[k].y - y0) / 2), Math.atan2(b.z - a.z, b.x - a.x), 0, [0.55, 0.52, 0.48], TIPO.concreto);
+    for (const q of metro.pilas) {
+      const x = aX(q.lon); const z = aZ(q.lat); const y0 = terreno.enMalla(x, z); const y1 = (metro.altura(q.linea * 2, q.m, terreno.salto) - TABLERO) * M;
+      // Una columna no atraviesa el tablero de otra línea (en San Antonio la B pasa sobre la A).
+      const choca = caminos.some(({ linea, p }, i) => linea.modo === 'tren' && Math.floor(i / 2) !== q.linea && p.some((r) => r.y < y1 && Math.hypot(r.x - x, r.z - z) < 0.006));
+      if (y1 > y0 && !choca) caja(x, (y0 + y1) / 2, z, 0.0011, 0.0011, (y1 - y0) / 2, 0, 0, [0.46, 0.45, 0.43], TIPO.concreto);
+    }
+    // Estaciones: andenes, cubiertas y accesos (andenes.js). Lo fino va aparte para no dibujarlo de lejos.
+    const busEn = caminos.flatMap((cam) => (cam.linea.modo !== 'bus' ? [] : muestras(cam.p, 6).map((m) => {
+      const q = punto(cam, m); const h = Math.hypot(q.dx, q.dz) || 1e-9; const c = carril(calleEn(cam, m), 1) / 1000;
+      return { x: q.x - (q.dz / h) * c, z: q.z + (q.dx / h) * c };
+    })));
+    const detalle = [];
+    for (const e of cajasDeEstaciones(andenes, { caminos, lineas: metro.lineas, suelo: (x, z) => terreno.enMalla(x, z), busEn })) {
+      (e.fina ? detalle : v).push(e.x, e.y, e.z, e.l, e.a, e.h, e.giro, e.cab, ...e.c, TIPO.concreto);
     }
     // El balasto del tren a ras de suelo se pinta en la textura de las calles, para que la vía no quede sobre el agua del río.
-    const bajos = caminos.flatMap(({ linea, p }, i) => (linea.modo === 'tren' && i % 2 === 0 ? p.slice(1).map((q, k) => [p[k], q]).filter(([a, q]) => a.sube < 0.002 * E && q.sube < 0.002 * E) : []));
+    const bajos = caminos.flatMap(({ linea, p }) => (linea.modo === 'tren' ? p.slice(1).map((q, k) => [p[k], q]).filter(([a, q]) => a.alto < 2.5 * M && q.alto < 2.5 * M) : []));
     // Donde el bus va por un tramo sin calle dibujada se le pinta debajo una calzada angosta (clase 0, el mismo asfalto).
     const sueltos = caminos.flatMap(({ linea, p }) => (linea.modo === 'bus' ? p.slice(1).map((q, k) => [p[k], q, 0]).filter(([a]) => !a.calle) : []));
     const pintar = [...bajos.map(([a, q]) => [a, q, 3]), ...sueltos];
@@ -163,6 +175,9 @@ export function crearCapaMetro(g, base, cancelar, terreno) {
     if (quietas) { g.soltar('VertexArray', quietas.v); g.soltar('Buffer', quietas.b); }
     const b = g.buffer(new Float32Array(v));
     quietas = { b, v: malla(b), n: v.length / FLOTANTES };
+    if (finas) { g.soltar('VertexArray', finas.v); g.soltar('Buffer', finas.b); }
+    const b3 = g.buffer(new Float32Array(detalle));
+    finas = { b: b3, v: malla(b3), n: detalle.length / FLOTANTES };
     if (!moviles) {
       moviles = Object.fromEntries(Object.entries(MALLAS).map(([nombre, hacer]) => {
         const forma = new Float32Array(hacer()); const datos = new Float32Array(TOPES * FLOTANTES);
@@ -229,7 +244,7 @@ export function crearCapaMetro(g, base, cancelar, terreno) {
         gl.bindBuffer(gl.ARRAY_BUFFER, m.b);
         gl.bufferSubData(gl.ARRAY_BUFFER, 0, m.datos, 0, m.n * FLOTANTES);
       }
-      return { quietas, moviles, corredor };
+      return { quietas, finas: dist < CERCA ? finas : null, moviles, corredor };
     },
     /** Estaciones cercanas con sus próximas salidas programadas, para rotularlas. */
     rotulos(foco, dist, ms) {

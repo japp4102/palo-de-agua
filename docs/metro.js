@@ -57,19 +57,28 @@ export function crearMetro(d) {
   const lineas = d.lineas.map(([id, nombre, modo, color]) => ({ id, nombre, modo, color: `#${color}` }));
   const estaciones = d.estaciones.map(([nombre, lat, lon]) => ({ nombre, lat, lon, lineas: new Set() }));
   const trazos = d.trazos.map((plano, k) => {
-    const altos = new Set(d.altos?.[k]);
     // Solo los buses traen con qué calle va cada tramo: pares código, cuántos tramos seguidos.
     const calles = (d.calzada?.[k] ?? []).flatMap((c, i, r) => (i % 2 ? [] : Array(r[i + 1]).fill(c)));
     const p = [];
     let lat = 0; let lon = 0; let m = 0;
     for (let i = 0; i < plano.length; i += 2) {
       lat += plano[i]; lon += plano[i + 1];
-      const q = { lat: lat / 1e5, lon: lon / 1e5, alto: altos.has(i / 2), calle: calles[i / 2] ?? 0 };
+      const q = { lat: lat / 1e5, lon: lon / 1e5, calle: calles[i / 2] ?? 0 };
       const a = p.at(-1);
       if (a) m += Math.hypot((q.lat - a.lat) * 111200, (q.lon - a.lon) * 110600);
       p.push({ ...q, m });
     }
     return p;
+  });
+  // Rasante calculada de trenes y tranvía (geo/rasante.py): decímetros cada d.rasante.paso metros, por diferencias.
+  // Hay una por malla del relieve (alta, media y liviana), para que en ninguna calidad la vía quede bajo el suelo.
+  const perfiles = (d.rasante?.dm ?? []).map((malla) => malla.map((v) => { let z = 0; return v.map((x) => (z += x) / 10); }));
+  let ya = [0, 0, 0];
+  const suma = (v, i) => (ya = ya.map((x, k) => x + v[i + k]));
+  /** Columnas del viaducto: {linea, lat, lon, m}, con m en metros sobre el trazo de ida de su línea. */
+  const pilas = (d.pilas ?? []).flatMap((v, linea) => {
+    ya = [0, 0, 0];
+    return Array.from({ length: v.length / 3 }, (_, i) => { const [lat, lon, m] = suma(v, i * 3); return { linea, lat: lat / 1e5, lon: lon / 1e5, m }; });
   });
   const viajes = d.viajes.map(([l, trazo, tipo, paradas, metros, llega, parada, rle]) => {
     paradas.forEach((e) => estaciones[e].lineas.add(l));
@@ -102,7 +111,16 @@ export function crearMetro(d) {
   };
 
   return {
-    lineas, estaciones, trazos, sitios,
+    lineas, estaciones, trazos, sitios, pilas,
+    /** Cota calculada del tablero a m metros del trazo, en metros sobre el mar, para la malla 1, 2 o 3; null en cables y buses. */
+    altura(trazo, m, malla = 1) {
+      const z = perfiles[malla - 1]?.[trazo];
+      if (!z) return null;
+      const paso = d.rasante.paso; const fin = trazos[trazo].at(-1).m;
+      const i = Math.max(0, Math.min(z.length - 2, Math.floor(m / paso)));
+      const largo = i === z.length - 2 ? fin - i * paso : paso;
+      return z[i] + (z[i + 1] - z[i]) * Math.max(0, Math.min(1, (m - i * paso) / Math.max(1e-6, largo)));
+    },
     vigencia: d.vigencia,
     /** Vehículos en ruta: [{l, trazo, m, hacia, clave}], m = metros recorridos sobre el trazo. */
     vehiculos(ms) {

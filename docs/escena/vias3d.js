@@ -1,19 +1,19 @@
 // Vías en 3D: calzada con peralte y líneas, taludes de corte y terraplén, puentes con pilas y bocas de túnel.
 // Los datos salen de docs/geo/vias3d (geo/README.md). Alturas y peralte son calculados, no medidos.
 //
-// Cómo se evita que el suelo tape la vía: el suelo no se recorta. La vía se pinta comparando una profundidad adelantada
-// hacia el ojo, justo lo que ese punto va hundido en la ladera, y después se repone la profundidad real para que árboles y
-// casas la tapen como es. Así no hay huecos posibles y una montaña de verdad la sigue tapando.
-// Los taludes se calculan contra la malla que se está dibujando, así que sirve en las tres calidades. En el borde de la
-// ventana todo baja hasta el suelo para que el paso a las calles pintadas sea gradual. Encima de eso, una textura vista
-// desde arriba dice dónde no va la calle pintada ni nacen árboles (vias3d-glsl.js).
+// El suelo se amolda a la vía: la malla del relieve tiene un punto cada 87 m, así que no se deforma; se abre (no se pinta)
+// donde va la calzada o un corte, según una textura vista desde arriba (vias3d-glsl.js), y ese hueco lo llenan la
+// calzada, la cuneta y los taludes, que terminan justo en el suelo. En relleno el talud baja por encima del terreno. Se
+// calcula contra la malla que se está dibujando, así que sirve en las tres calidades. En el borde de la ventana todo se
+// acuesta sobre el suelo para que el paso a las calles pintadas sea gradual.
 import { EXAGERACION, RELIEVE, aLat, aLon } from './geo.js';
 import { pedir as traer } from './pedir.js';
 import { visor } from './relieve.js';
 import { PROGRAMAS, TROZOS } from './sombreadores.js';
 
 const U = { zona: 15, lejos: 16 };
-const M = EXAGERACION / 1000; // un metro de altura, en unidades de la escena
+const M = EXAGERACION / 1000; // un metro de altura del terreno, en unidades de la escena (también exagera el peralte)
+const R = 1 / 1000; // metro real: tablero, baranda, cuneta y defensa no se exageran
 const FLOTANTES = 15;
 const DIST_MAX = 12; // más lejos la vía se ve con la línea de lejos.png
 const [PRIMERO, PUENTE, TUNEL, PILA, UNVIA] = [1, 2, 4, 8, 16];
@@ -27,20 +27,14 @@ float borde(vec2 p){vec2 u=(p-uVen.xy)/uVen.z;return 1.-smoothstep(.40,.48,max(a
 PROGRAMAS.v3dZona = [`${CAJA}
 void main(){vec2 u=(a.xz-uVen.xy)/uVen.z;gl_Position=vec4(u*2.-1.,0.,1.);}`, `out vec4 o;void main(){o=vec4(1.);}`];
 PROGRAMAS.v3d = [`${CAJA}
-uniform float uPaso;out vec3 p;out vec4 q;flat out vec3 m;
+out vec3 p;out vec4 q;flat out vec3 m;
 void main(){
   float k=borde(a.xz);vec3 w=a;w.y=mix(b.x+.0008,a.y,k);
   // La calzada se dibuja un tercio más ancha que la medida, y de lejos nunca baja de unos puntos de pantalla: se lee
   // igual que las calles pintadas y sin serrucho.
   if(nm.z>.5)w.xz+=nm.xy*max(b.w*.00035,length(w-uOjo)*uAncho-b.w*.001);
   p=w;q=vec4(b.y,b.z,b.w,g.w);m=g.xyz;
-  vec4 P=uV*vec4(w,1.);gl_Position=P;
-  if(uPaso<.5){
-    // Se adelanta por el mismo rayo de la vista: en pantalla queda donde está y solo cambia la profundidad.
-    vec3 r=w-uOjo;float ds=length(r);r/=ds;
-    float salta=min((nm.w*1.2+.006)/clamp(-r.y,.22,1.),ds*.35);
-    vec4 Q=uV*vec4(w-r*salta,1.);gl_Position.z=Q.z/Q.w*P.w;
-  }}`,
+  gl_Position=uV*vec4(w,1.);}`,
 `__COLOR__
 in vec3 p;in vec4 q;flat in vec3 m;uniform vec4 uVen;out vec4 o;
 float raya(float d,float ancho){float px=fwidth(d)+1e-5;return clamp((ancho-d)/px+.5,0.,1.)*min(1.,ancho*2./px);}
@@ -57,7 +51,11 @@ void main(){
   if(k<1.5){
     b=vec3(.235,.242,.262)*(.88+.24*grano);
     float blanca=raya(abs(abs(lat)-(hw-.35)),.16);
-    float eje=m.y>.5?(hw>2.9?raya(abs(lat),.13)*step(fract(largo/9.),.45):0.):raya(abs(abs(lat)-.22),.11);
+    // Carriles según el ancho: en un solo sentido se separan con línea cortada; en doble, amarilla doble al centro.
+    float nc=max(1.,floor(2.*hw/3.4+.3)),paso=2.*hw/nc,u=mod(lat+hw,paso),guion=step(fract(largo/9.),.45);
+    float carril=nc>1.5&&abs(lat)<hw-.5*paso?raya(min(u,paso-u),.13)*guion:0.;
+    float eje=m.y>.5?carril:raya(abs(abs(lat)-.22),.11);
+    if(m.y<.5&&nc>3.5&&abs(lat)>.6)b=mix(b,vec3(.82,.83,.80),carril*.9);
     b=mix(b,vec3(.82,.83,.80),max(blanca,m.y>.5?eje:0.)*.92);
     if(m.y<.5)b=mix(b,vec3(.95,.70,.08),eje*.95*(1.-.6*smoothstep(1.,3.,ds)));
     if(abs(lat)>hw)b=vec3(.56,.54,.49)*(.86+.28*grano);
@@ -77,7 +75,7 @@ void main(){
   float l=max(dot(n,uLuz)*.8+.2,0.)*so;
   vec3 c=b*(uLuzColor*l+uAmbiente*(.62+.38*n.y));
   // De noche, la misma luz que ya tiene la calle pintada: según cuánta ciudad haya alrededor.
-  if(k<1.5)c+=uNoche*vec3(1.,.62,.27)*(.05+.20*smoothstep(.03,.22,ciudad))*(.7+.6*grano);
+  if(k<1.5)c+=uNoche*vec3(1.,.62,.27)*(.10+.24*smoothstep(.03,.22,ciudad))*(.7+.6*grano);
   else c+=uNoche*vec3(1.,.50,.19)*smoothstep(.02,.32,ciudad)*.07;
   if(k>5.5){c=b+uNoche*vec3(.05,.03,.01);}
   c=pintaLluvia(c,p.xz,.50+.42*n.y,.55);c+=destello(p.xz,26.)*.5;
@@ -128,8 +126,8 @@ export function repartir(tira, paso) {
  * suelo(x, z): altura del terreno dibujado. otra(x, z, mia, s): cota de otra vía en ese punto, o null.
  */
 export function armar(tiras, bocas, { paso, berma, clases = 6, suelo, otra = () => null }) {
-  const partes = { corte: [], resto: [], borra: [], sombra: [], limpia: [] };
-  const punto = (arr, q, kind, o = {}) => arr.push(q[0], q[1], q[2], o.g ?? q[1], o.u ?? 0, o.s ?? 0, o.hw ?? 0, kind, o.via ?? 0, o.hondo ?? 0, o.t ?? 0, o.lat?.[0] ?? 0, o.lat?.[1] ?? 0, o.ancha ? 1 : 0, o.tapa ?? 0);
+  const partes = { corte: [], resto: [], borra: [], sombra: [], limpia: [], hueco: [] };
+  const punto = (arr, q, kind, o = {}) => arr.push(q[0], q[1], q[2], o.g ?? q[1], o.u ?? 0, o.s ?? 0, o.hw ?? 0, kind, o.via ?? 0, o.hondo ?? 0, o.t ?? 0, o.lat?.[0] ?? 0, o.lat?.[1] ?? 0, o.ancha ? 1 : 0, 0);
   // Cuatro esquinas: a y b en una sección, c y d en la siguiente.
   const cara = (arr, a, b, c, d, kind, oa = {}, ob = oa, oc = oa, od = ob) => {
     punto(arr, a, kind, oa); punto(arr, b, kind, ob); punto(arr, c, kind, oc);
@@ -148,54 +146,40 @@ export function armar(tiras, bocas, { paso, berma, clases = 6, suelo, otra = () 
         const L = { lado, carril, orilla };
         if (!(q.f & (PUENTE | TUNEL))) {
           // Talud hasta donde alcanza el suelo que se dibuja: 1 a 1 en corte y 1,5 a 1 en terraplén, con la altura exagerada.
-          const g0 = suelo(orilla[0], orilla[2]); const corte = g0 > orilla[1]; const sube = corte ? M : -M / 1.5;
-          const en2 = (d) => [orilla[0] + (q.nx * lado * d) / 1000, orilla[1] + sube * d, orilla[2] + (q.nz * lado * d) / 1000];
-          let d = 0; let pie = null; let muro = null; let junto = false;
+          // En corte va primero la cuneta, en metros reales.
+          const corte = suelo(orilla[0], orilla[2]) > orilla[1] + 0.3 * M; const sube = corte ? M : -M / 1.5;
+          const fondo = corte ? [orilla[0] + (q.nx * lado * 0.9) / 1000, orilla[1] - 0.35 * R, orilla[2] + (q.nz * lado * 0.9) / 1000] : orilla;
+          const en2 = (d) => [fondo[0] + (q.nx * lado * d) / 1000, fondo[1] + sube * d, fondo[2] + (q.nz * lado * d) / 1000];
+          let d = 0; let pie = null; let junto = false;
           while (!pie) {
             const c = en2(d); const g = suelo(c[0], c[2]); const vecina = d > 0 ? otra(c[0], c[2], tira, p[0].s + q.s) : null;
-            if (vecina !== null) {
-              pie = [c[0], vecina * M - 0.0002, c[2]]; junto = true;
-              if (Math.abs(g - pie[1]) > 0.0015) muro = [c[0], g + (g > pie[1] ? 0.0009 : -0.0009), c[2]];
-            } else if (corte ? c[1] >= g : c[1] <= g) pie = en2(d + 0.6);
-            else if (d >= 24) { pie = c; muro = [c[0], g + (corte ? 0.0009 : -0.0009), c[2]]; }
+            if (vecina !== null) { pie = [c[0], vecina * M - 0.0002, c[2]]; junto = true; }
+            else if (corte ? c[1] >= g : c[1] <= g) pie = en2(d + 0.6);
+            else if (d >= (corte ? 60 : 24)) pie = c; // un corte hondo se abre hasta salir al suelo: sin muros sueltos en la ladera
             else d += d < 6 ? 1.5 : 3;
           }
-          Object.assign(L, { pie, muro, junto, tipo: corte ? CORTE : LLENO, hondo: Math.abs((muro ?? pie)[1] - orilla[1]) / M });
+          Object.assign(L, { fondo, pie, junto, tipo: corte ? CORTE : LLENO });
         }
         s.lados.push(L);
       }
       return s;
     });
 
-    // Los muros se promedian a lo largo de la vía: sin dientes cuando el talud alcanza el suelo en un punto y en otro no.
+    // El pie del talud se promedia a lo largo de la vía: si uno llega lejos y el vecino no, salían picos.
     for (const k of [0, 1]) {
-      const alto = secciones.map((S) => { const L = S.lados[k]; return L.muro ? L.muro[1] - L.pie[1] : 0; });
-      // El pie del talud también se promedia: si uno llega lejos y el vecino no, salían picos.
       // Se promedian lo que sale y lo que sube, cada uno hacia su propio lado: en una curva cerrada no se cruza la calzada.
-      const sale = secciones.map((S) => { const L = S.lados[k]; return L.pie ? [Math.hypot(L.pie[0] - L.orilla[0], L.pie[2] - L.orilla[2]), L.pie[1] - L.orilla[1]] : null; });
+      const sale = secciones.map((S) => { const L = S.lados[k]; return L.pie ? [Math.hypot(L.pie[0] - L.fondo[0], L.pie[2] - L.fondo[2]), L.pie[1] - L.fondo[1]] : null; });
       secciones.forEach((S, i) => {
         const L = S.lados[k]; if (!L.pie) return;
         const suma = [0, 0]; let n = 0;
         for (let j = Math.max(0, i - 3); j <= Math.min(secciones.length - 1, i + 3); j += 1) if (secciones[j].lados[k].tipo === L.tipo) { sale[j].forEach((v, t) => { suma[t] += v; }); n += 1; }
-        // Contra otra vía el pie se queda donde está.
-        // Nunca más allá de lo propio: un talud alargado por sus vecinos quedaba levantado sobre la calzada.
-        if (!L.junto && sale[i][0] > suma[0] / n) { const d = (L.lado * suma[0]) / n; L.pie = [L.orilla[0] + S.q.nx * d, L.orilla[1] + (sale[i][1] * (suma[0] / n)) / sale[i][0], L.orilla[2] + S.q.nz * d]; }
+        // Contra otra vía el pie se queda donde está; nunca más allá de lo propio.
+        if (!L.junto && sale[i][0] > suma[0] / n) { const d = (L.lado * suma[0]) / n; L.pie = [L.fondo[0] + S.q.nx * d, L.fondo[1] + (sale[i][1] * (suma[0] / n)) / sale[i][0], L.fondo[2] + S.q.nz * d]; }
+        // Donde el talud no alcanza el suelo va un muro: de contención abajo, o de sostenimiento en el corte.
+        const g = suelo(L.pie[0], L.pie[2]); const falta = g - L.pie[1];
+        L.muro = (L.tipo === CORTE ? falta > 0.5 * M : falta < -1.5 * M) || (L.junto && Math.abs(falta) > 1.5 * M) ? [L.pie[0], g + Math.sign(falta) * 0.3 * M, L.pie[2]] : null;
+        L.hondo = Math.abs(g - L.orilla[1]) / M;
       });
-      secciones.forEach((S, i) => {
-        const L = S.lados[k]; if (!L.pie) return;
-        let suma = 0; let n = 0;
-        for (let j = Math.max(0, i - 3); j <= Math.min(secciones.length - 1, i + 3); j += 1) if (secciones[j].lados[k].tipo === L.tipo) { suma += alto[j]; n += 1; }
-        // En corte el muro llega a 8 m reales: más alto salía en picos, y detrás queda la ladera.
-        // Solo los rellenos llevan muro de contención; en corte queda la ladera, que no se recorta.
-        const h = n ? suma / n : 0;
-        L.muro = L.tipo === LLENO && h < -0.0015 ? [L.pie[0], L.pie[1] + h, L.pie[2]] : null;
-      });
-    }
-
-    // Cuánto suelo hay por encima de cada sección: es lo que se adelanta su profundidad, igual para toda la sección.
-    for (const S of secciones) {
-      const puntos = [[S.q.x, S.q.y * M, S.q.z], ...S.lados.flatMap((L) => [L.orilla, L.pie].filter(Boolean))];
-      S.tapa = Math.max(0, ...puntos.map((c) => suelo(c[0], c[2]) - S.q.y * M));
     }
 
     for (let i = 0; i + 1 < secciones.length; i += 1) {
@@ -203,7 +187,7 @@ export function armar(tiras, bocas, { paso, berma, clases = 6, suelo, otra = () 
       if (A.q.f & TUNEL) continue;
       const puente = A.q.f & PUENTE;
       const gs = (q) => suelo(q[0], q[2]);
-      const de = (S, L, q, extra = {}) => ({ g: gs(q), tapa: S.tapa, s: S.q.s, hw: S.hw, via: S.via, hondo: S.clase, lat: [S.q.nx * L, S.q.nz * L], ...extra });
+      const de = (S, L, q, extra = {}) => ({ g: gs(q), s: S.q.s, hw: S.hw, via: S.via, hondo: S.clase, lat: [S.q.nx * L, S.q.nz * L], ...extra });
       const centro = (S) => [S.q.x, (S.q.y + (6 - Math.min(clases - 1, S.q.f >> 5)) * 0.04) * M, S.q.z];
       const [al, ar] = A.lados; const [bl, br] = B.lados;
       const ca = centro(A); const cb = centro(B);
@@ -211,14 +195,36 @@ export function armar(tiras, bocas, { paso, berma, clases = 6, suelo, otra = () 
         const l = a.lado;
         cara(partes.corte, ca, a.orilla, cb, b.orilla, CALZADA, de(A, l, ca), de(A, l, a.orilla, { u: l * (A.hw + A.bm), ancha: true }), de(B, l, cb), de(B, l, b.orilla, { u: l * (B.hw + B.bm), ancha: true }));
         if (puente) {
-          const baja = (q, m) => [q[0], q[1] - m * M, q[2]];
+          const baja = (q, m) => [q[0], q[1] - m * R, q[2]];
           cara(partes.resto, a.orilla, baja(a.orilla, 1.6), b.orilla, baja(b.orilla, 1.6), CONCRETO, de(A, l, a.orilla), de(A, l, a.orilla), de(B, l, b.orilla), de(B, l, b.orilla));
           cara(partes.resto, baja(a.orilla, -1.0), a.orilla, baja(b.orilla, -1.0), b.orilla, BARANDA, de(A, l, a.orilla), de(A, l, a.orilla), de(B, l, b.orilla), de(B, l, b.orilla));
           cara(partes.resto, baja(ca, 1.6), baja(a.orilla, 1.6), baja(cb, 1.6), baja(b.orilla, 1.6), CONCRETO, de(A, l, ca), de(A, l, a.orilla), de(B, l, cb), de(B, l, b.orilla));
+          // En las mallas gruesas el suelo puede pasar por encima del tablero: ahí se abre y lo sostiene un muro.
+          if (gs(a.orilla) > a.orilla[1] || gs(b.orilla) > b.orilla[1] || gs(ca) > ca[1]) {
+            const arriba = (q) => [q[0], Math.max(q[1], gs(q)), q[2]];
+            cara(partes.resto, a.orilla, arriba(a.orilla), b.orilla, arriba(b.orilla), CONCRETO, de(A, l, a.orilla), de(A, l, a.orilla), de(B, l, b.orilla), de(B, l, b.orilla));
+            cara(partes.hueco, ca, a.orilla, cb, b.orilla, 0);
+          }
         } else if (a.pie && b.pie) {
           const t = (S, q, k) => de(S, l, q, { t: k, hondo: (S === A ? a : b).hondo });
-          cara(partes.corte, a.orilla, a.pie, b.orilla, b.pie, a.tipo, t(A, a.orilla, 0), t(A, a.pie, 1), t(B, b.orilla, 0), t(B, b.pie, 1));
+          if (a.fondo !== a.orilla || b.fondo !== b.orilla) cara(partes.corte, a.orilla, a.fondo, b.orilla, b.fondo, CONCRETO, de(A, l, a.orilla), de(A, l, a.fondo), de(B, l, b.orilla), de(B, l, b.fondo));
+          cara(partes.corte, a.fondo, a.pie, b.fondo, b.pie, a.tipo, t(A, a.fondo, 0), t(A, a.pie, 1), t(B, b.fondo, 0), t(B, b.pie, 1));
           if (a.muro || b.muro) cara(partes.resto, a.pie, a.muro ?? a.pie, b.pie, b.muro ?? b.pie, CONCRETO, de(A, l, a.pie), de(A, l, a.muro ?? a.pie), de(B, l, b.pie), de(B, l, b.muro ?? b.pie));
+          // Defensa al borde de los rellenos altos.
+          if (a.tipo === LLENO && a.hondo > 3) {
+            const alta = (q) => [q[0], q[1] + 0.8 * R, q[2]];
+            cara(partes.resto, alta(a.orilla), a.orilla, alta(b.orilla), b.orilla, BARANDA, de(A, l, a.orilla), de(A, l, a.orilla), de(B, l, b.orilla), de(B, l, b.orilla));
+          }
+          // El hueco del suelo: la calzada siempre, y en corte todo lo que ocupa el talud.
+          cara(partes.hueco, ca, a.tipo === CORTE ? a.pie : a.orilla, cb, b.tipo === CORTE ? b.pie : b.orilla, 0);
+          // Donde el corte termina contra un túnel o un puente, la sección se cierra con tierra.
+          for (const [S, L, vecina] of [[A, a, secciones[i - 1]], [B, b, secciones[i + 1] && secciones[i + 1].q.f & (PUENTE | TUNEL) ? B : null]]) {
+            if (!vecina || (S === A && !(vecina.q.f & (PUENTE | TUNEL))) || L.tipo !== CORTE) continue;
+            const arriba = (q) => [q[0], Math.max(q[1], gs(q)), q[2]];
+            const en = (u) => L.orilla.map((o, k) => o + (L.pie[k] - o) * u);
+            // Por trozos: la tapa sigue el suelo y no asoma como una lámina suelta.
+            for (let k = 0; k < 8; k += 1) cara(partes.resto, en(k / 8), arriba(en(k / 8)), en((k + 1) / 8), arriba(en((k + 1) / 8)), CONCRETO, de(S, l, L.orilla));
+          }
         }
       }
       const franja = (arr, S, T, m, y) => {
@@ -233,7 +239,7 @@ export function armar(tiras, bocas, { paso, berma, clases = 6, suelo, otra = () 
     for (const S of secciones) {
       const { q } = S;
       if (!(q.f & PILA)) continue;
-      const tope = (q.y - 1.5) * M; const pie = suelo(q.x, q.z) - 2 * M;
+      const tope = q.y * M - 1.5 * R; const pie = suelo(q.x, q.z) - 2 * M;
       if (tope - pie < 3 * M) continue;
       const lat = Math.max(1.4, S.hw * 0.62) / 1000; const lon = 0.9 / 1000;
       const [tx, tz] = [q.nz, -q.nx];
@@ -243,23 +249,34 @@ export function armar(tiras, bocas, { paso, berma, clases = 6, suelo, otra = () 
   }
 
   // Bocas de túnel: muro de concreto contra la ladera, marco y la boca oscura. rumbo: hacia adentro, desde el norte.
-  for (const [x, z, y, rumbo, ancho] of bocas) {
+  for (const [x, z, y, rumbo, ancho, , sep = 0, sube = 0] of bocas) {
     const r = (rumbo * Math.PI) / 180; const [dx, dz] = [Math.sin(r), -Math.cos(r)]; const [lx, lz] = [-dz, dx];
-    const y0 = y * M; const luz = ancho / 2 + 1.2; const gal = 5.8;
+    const y0 = (y - Math.abs(sube) / 2) * M; const tubo = ancho / 2 + 0.6; const luz = sep / 2 + tubo + 0.6; const gal = 5.8;
     const alto = Math.min(34, Math.max(gal + 2.4, (suelo(x + dx * 0.012, z + dz * 0.012) - y0) / M + 1.5));
     const en = (lat, h, m) => [x + (lx * lat - dx * m) / 1000, y0 + h * M, z + (lz * lat - dz * m) / 1000];
     const panel = (kind, a, b, h0, h1, m, arr = partes.resto) => cara(arr, en(a, h1, m), en(a, h0, m), en(b, h1, m), en(b, h0, m), kind, { g: y0 });
-    panel(CONCRETO, -luz - 7, -luz, -2, Math.min(alto, gal + 3), 0); panel(CONCRETO, luz, luz + 7, -2, Math.min(alto, gal + 3), 0);
-    panel(CONCRETO, -luz, luz, gal, alto, 0);
-    panel(BOCA, -luz, luz, -0.3, gal, 0.15);
-    for (const [a, b, h0, h1] of [[-luz - 0.9, -luz, -0.5, gal + 0.9], [luz, luz + 0.9, -0.5, gal + 0.9], [-luz - 0.9, luz + 0.9, gal, gal + 0.9]]) panel(BARANDA, a, b, h0, h1, 0.9);
+    const arriba = Math.max(alto, gal + Math.abs(sube) + 1.2);
+    panel(CONCRETO, -luz - 7, -luz, -2, Math.min(arriba, gal + 3 + Math.abs(sube)), 0); panel(CONCRETO, luz, luz + 7, -2, Math.min(arriba, gal + 3 + Math.abs(sube)), 0);
+    // Un solo frontal; cada tubo a su cota (dy sobre la del más bajo), con concreto encima, debajo y entre los dos.
+    const tubos = sep ? [[-sep / 2, Math.max(0, -sube)], [sep / 2, Math.max(0, sube)]] : [[0, 0]];
+    const medio = sep ? Math.max(1.5, Math.min(tubo, sep / 2 - 0.5)) : tubo;
+    let desde = -luz;
+    for (const [c, dy] of tubos) {
+      if (c - medio > desde) panel(CONCRETO, desde, c - medio, -0.5, arriba, 0);
+      desde = c + medio;
+      panel(CONCRETO, c - medio, c + medio, gal + dy, arriba, 0);
+      if (dy > 0.3) panel(CONCRETO, c - medio, c + medio, -0.5, dy, 0);
+      panel(BOCA, c - medio, c + medio, dy - 0.3, dy + gal, 0.15);
+      for (const [a, b, h0, h1] of [[-medio - 0.9, -medio, -0.5, gal + 0.9], [medio, medio + 0.9, -0.5, gal + 0.9], [-medio - 0.9, medio + 0.9, gal, gal + 0.9]]) panel(BARANDA, c + a, c + b, h0 + dy, h1 + dy, 0.9);
+    }
+    if (luz > desde) panel(CONCRETO, desde, luz, -0.5, arriba, 0);
   }
 
   const n = (a) => a.length / FLOTANTES;
   const total = Object.values(partes).reduce((s, a) => s + a.length, 0);
   const datos = new Float32Array(total); let o = 0;
-  for (const a of [partes.corte, partes.resto, partes.borra, partes.sombra, partes.limpia]) { datos.set(a, o); o += a.length; }
-  return { datos, corte: n(partes.corte), visibles: n(partes.corte) + n(partes.resto), borra: n(partes.borra), sombra: n(partes.sombra), limpia: n(partes.limpia) };
+  for (const a of [partes.corte, partes.resto, partes.borra, partes.sombra, partes.limpia, partes.hueco]) { datos.set(a, o); o += a.length; }
+  return { datos, corte: n(partes.corte), visibles: n(partes.corte) + n(partes.resto), borra: n(partes.borra), sombra: n(partes.sombra), limpia: n(partes.limpia), hueco: n(partes.hueco) };
 }
 
 export function crearVias3d(g, base, cancelar, terreno) {
@@ -437,6 +454,7 @@ export function crearVias3d(g, base, cancelar, terreno) {
         if (m.limpia) gl.drawArrays(gl.TRIANGLES, m.visibles + m.borra + m.sombra, m.limpia);
         gl.colorMask(true, false, false, false); if (m.borra) gl.drawArrays(gl.TRIANGLES, m.visibles, m.borra);
         gl.colorMask(false, true, false, false); if (m.sombra) gl.drawArrays(gl.TRIANGLES, m.visibles + m.borra, m.sombra);
+        gl.colorMask(false, false, true, true); if (m.hueco) gl.drawArrays(gl.TRIANGLES, m.visibles + m.borra + m.sombra + m.limpia, m.hueco);
       }
       gl.colorMask(true, true, true, true);
       gl.bindFramebuffer(gl.FRAMEBUFFER, null);
@@ -456,15 +474,7 @@ export function crearVias3d(g, base, cancelar, terreno) {
       gl.uniform1f(u.uAncho, 3 / Math.max(300, e.h));
       const ve = visor(e.vista.M); const vistas = dibujables.filter((m) => ve(m.centro, m.radio));
       const pinta = () => { for (const m of vistas) { gl.bindVertexArray(m.v); gl.drawArrays(gl.TRIANGLES, 0, m.visibles); } };
-      // 1: color con la profundidad adelantada (pareja en toda la sección), y se anota en la plantilla lo pintado.
-      gl.enable(gl.STENCIL_TEST); gl.stencilFunc(gl.ALWAYS, 1, 255); gl.stencilOp(gl.KEEP, gl.KEEP, gl.REPLACE);
-      gl.uniform1f(u.uPaso, 0); pinta();
-      // 2: solo ahí se repone la profundidad real.
-      gl.stencilFunc(gl.EQUAL, 1, 255); gl.stencilOp(gl.KEEP, gl.KEEP, gl.KEEP);
-      gl.colorMask(false, false, false, false); gl.depthFunc(gl.ALWAYS);
-      gl.uniform1f(u.uPaso, 1); pinta();
-      gl.depthFunc(gl.LEQUAL); gl.colorMask(true, true, true, true);
-      gl.disable(gl.STENCIL_TEST); gl.clear(gl.STENCIL_BUFFER_BIT);
+      pinta();
     },
   };
 }
