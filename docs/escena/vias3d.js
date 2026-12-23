@@ -116,6 +116,20 @@ export function suavizar(tira) {
   return r;
 }
 
+const ABRE = 100; // metros de ancho por km: la vía gana o pierde 1 m cada 10 m, como un carril que se abre
+/**
+ * El dato cambia de ancho de golpe donde OpenStreetMap parte la vía. Aquí la parte angosta se va abriendo hasta llegar al ancho de la
+ * otra. Las puntas guardan el suyo: ahí empalman con la calle pintada o con el cuadro vecino.
+ */
+export function abocinar(tira) {
+  if (tira.every((q) => Math.abs(q.w - tira[0].w) < 0.2)) return tira;
+  const s = [0]; for (let i = 1; i < tira.length; i += 1) s.push(s[i - 1] + Math.hypot(tira[i].x - tira[i - 1].x, tira[i].z - tira[i - 1].z));
+  const w = tira.map((q) => q.w); const n = w.length - 1; const tope = (i) => Math.min(tira[0].w + ABRE * s[i], tira[n].w + ABRE * (s[n] - s[i]));
+  for (let i = 1; i <= n; i += 1) w[i] = Math.max(w[i], w[i - 1] - ABRE * (s[i] - s[i - 1]));
+  for (let i = n - 1; i >= 0; i -= 1) w[i] = Math.max(w[i], w[i + 1] - ABRE * (s[i + 1] - s[i]));
+  return tira.map((q, i) => ({ ...q, w: Math.max(q.w, Math.min(w[i], tope(i))) }));
+}
+
 /** Puntos de un cuadro .bin: tiras de {x, z (escena), y (metros), w, izq, der, f}. */
 export function leerCuadro(bytes, indice, clave) {
   const [fila, col] = clave.split('_').map(Number);
@@ -132,7 +146,7 @@ export function leerCuadro(bytes, indice, clave) {
       y: d.getUint16(o + 4, true) / 16, w: d.getUint8(o + 6) / 4, izq: d.getInt8(o + 7) / 1000, der: d.getInt8(o + 8) / 1000, f,
     });
   }
-  return tiras.map(suavizar);
+  return tiras.map((t) => suavizar(abocinar(t)));
 }
 
 /** Las secciones de una tira: cada `paso` km y además en los `cortes` (km desde el comienzo): puentes y puntas. */
@@ -187,10 +201,11 @@ export function* armarPorPartes(tiras, bocas, { paso, berma, clases = 6, suelo, 
     }
     const p = seccionesDe(tira, paso, cortes);
     const secciones = p.map((q) => {
-      const clase = Math.min(clases - 1, q.f >> 5); const hw = q.w / 2; const bm = Math.max(0.7, berma[clase] ?? 0);
+      const clase = Math.min(clases - 1, q.f >> 5); const hw = q.w / 2; const libre = libres.some(([a, b]) => q.s >= a && q.s <= b) ? 1 : 0;
+      const bm = libre ? 0.05 : Math.max(0.7, berma[clase] ?? 0); // en la intersección el asfalto termina donde termina el pintado
       const alza = (6 - clase) * 0.04; // metros: la vía mayor queda encima donde dos se pisan
       const en = (lado, d, pend, baja = 0) => [q.x + (q.nx * lado * d) / 1000, (q.y + alza + pend * Math.min(d, hw + bm)) * M - baja, q.z + (q.nz * lado * d) / 1000];
-      const S = { q, hw, bm, clase, libre: libres.some(([a, b]) => q.s >= a && q.s <= b) ? 1 : 0, via: q.f & UNVIA ? 1 : 0, centro: [q.x, (q.y + alza) * M, q.z], lados: [] };
+      const S = { q, hw, bm, clase, libre, via: q.f & UNVIA ? 1 : 0, centro: [q.x, (q.y + alza) * M, q.z], lados: [] };
       for (const [lado, pend] of [[-1, q.izq], [1, q.der]]) {
         const orilla = en(lado, hw + bm, pend); const fuera = (m) => [q.x + (q.nx * lado * m) / 1000, q.z + (q.nz * lado * m) / 1000];
         // El borde de la banca baja hasta el suelo que se dibuja: medio metro casi siempre, un muro donde dos vías van pegadas.
@@ -224,7 +239,7 @@ export function* armarPorPartes(tiras, bocas, { paso, berma, clases = 6, suelo, 
         cara(partes.corte, a.orilla, a.pie, b.orilla, b.pie, a.muro || b.muro || a.corte || b.corte ? CONCRETO : LLENO, ea, ea, eb, eb);
         if (a.abismo && b.abismo) cara(partes.resto, baja(a.orilla, -0.8), a.orilla, baja(b.orilla, -0.8), b.orilla, BARANDA, ea, ea, eb, eb); // defensa
       }
-      franja(partes.borra, A, B, 6);
+      franja(partes.borra, A, B, A.libre && B.libre ? -0.3 : 6); // en la punta se ven al lado las calles que llegan
       if (puente) { franja(partes.sombra, A, B, 0.5); franja(partes.limpia, A, B, 13); } else franja(partes.limpia, A, B, 5);
     }
 
