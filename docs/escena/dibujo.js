@@ -366,6 +366,7 @@ export function crearDibujo(g, terreno) {
       gl.uniform3f(suelo.uVerde, grados & 1, grados & 2 ? 1 : 0, Math.max(0.001, n.arboles.alcance * (bosque?.lleno ?? 0)));
       ventanas?.forEach((v, i) => gl.uniform4f(suelo[i ? 'uAmplia' : 'uFina'], v.x0 ?? 0, v.z0 ?? 0, v.lado || 1, conVias && v.clave ? 1 : 0));
       gl.uniform1f(suelo.uLinea, trazo?.hay ? 1 : 0);
+      const fina = ventanas?.[0]; e.calleFina = conVias && fina?.clave ? { x0: fina.x0, z0: fina.z0, lado: fina.lado, trazo: trazo?.hay } : null; // la vía en 3D une su borde con la calle pintada
       // La malla gruesa no trae estos dos datos: altura de la textura (-1) y nada movido.
       gl.vertexAttrib4f(1, -1, 0, 0, 0); gl.vertexAttrib4f(2, 0, 0, 0, 0);
       gl.bindVertexArray(malla.v);
