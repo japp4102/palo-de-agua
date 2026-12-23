@@ -187,6 +187,19 @@ export function* armarPorPartes(tiras, bocas, { paso, berma, clases = 6, suelo, 
   };
 
   let turno = 0;
+  // Las calzadas de la parcela por celdas: donde un ramal se une a otra vía, el lado que ya va dentro de ella no lleva línea ni banca.
+  const cerca = new Map(); const casilla = (x, z) => Math.floor(x / 0.02) * 100003 + Math.floor(z / 0.02);
+  for (const tira of tiras) {
+    if (++turno % 24 === 0) yield;
+    for (const q of repartir(tira, 0.01)) if (!(q.f & TUNEL)) { const k = casilla(q.x, q.z); const l = cerca.get(k); if (l) l.push([q, tira]); else cerca.set(k, [[q, tira]]); }
+  }
+  const pisa = (x, z, y, mia) => {
+    for (let i = -1; i <= 1; i += 1) for (let j = -1; j <= 1; j += 1) for (const [q, t] of cerca.get(casilla(x + i * 0.02, z + j * 0.02)) ?? []) {
+      if (t === mia || Math.abs(q.y - y) > 1) continue; const [dx, dz] = [(x - q.x) * 1000, (z - q.z) * 1000];
+      if (Math.abs(dx * q.nx + dz * q.nz) < (q.w / 2) * (1 + ENSANCHE) - 0.3 && Math.abs(dx * q.nz - dz * q.nx) < 5.5) return true;
+    }
+    return false;
+  };
   for (const tira of tiras) {
     if (++turno % 4 === 0) yield;
     const lista = tramos(tira); let r = 0;
@@ -212,7 +225,7 @@ export function* armarPorPartes(tiras, bocas, { paso, berma, clases = 6, suelo, 
         // El borde de la banca baja hasta el suelo que se dibuja: medio metro casi siempre, un muro donde dos vías van pegadas.
         const w = hw * (1 + ENSANCHE) + bm; const g = Math.min(suelo(...fuera(w)), suelo(...fuera(w + 0.4))); const hondo = (orilla[1] - g) / M;
         const pie = en(lado, hw + bm + (libre ? 0.05 : 0.4), pend, 0); pie[1] = Math.min(orilla[1] - 0.4 * M, g - 0.2 * M);
-        S.lados.push({ lado, orilla, pie, muro: hondo > 1.6, corte: natural(...fuera(w + 3)) > orilla[1] + 0.5 * M, abismo: (orilla[1] - suelo(...fuera(w + 9))) / M > 3 });
+        S.lados.push({ lado, orilla, pie, dentro: pisa(...fuera(hw * (1 + ENSANCHE) + bm / 2), q.y + pend * hw, tira), muro: hondo > 1.6, corte: natural(...fuera(w + 3)) > orilla[1] + 0.5 * M, abismo: (orilla[1] - suelo(...fuera(w + 9))) / M > 3 });
       }
       return S;
     });
@@ -228,7 +241,8 @@ export function* armarPorPartes(tiras, bocas, { paso, berma, clases = 6, suelo, 
       const de = (S, L, q, extra = {}) => ({ g: gm(q), s: S.q.s, hw: S.hw, via: S.via, hondo: S.clase, t: S.libre, lat: [S.q.nx * L, S.q.nz * L], ...extra });
       for (const [a, b] of [[A.lados[0], B.lados[0]], [A.lados[1], B.lados[1]]]) {
         const l = a.lado; const [ca, cb] = [A.centro, B.centro];
-        cara(partes.corte, ca, a.orilla, cb, b.orilla, CALZADA, de(A, l, ca), de(A, l, a.orilla, { u: l * (A.hw + A.bm), ancha: true }), de(B, l, cb), de(B, l, b.orilla, { u: l * (B.hw + B.bm), ancha: true }));
+        cara(partes.corte, ca, a.orilla, cb, b.orilla, CALZADA, de(A, l, ca), de(A, l, a.orilla, { u: l * (A.hw + A.bm), ancha: true, t: a.dentro ? 1 : A.libre }), de(B, l, cb), de(B, l, b.orilla, { u: l * (B.hw + B.bm), ancha: true, t: b.dentro ? 1 : B.libre }));
+        if (a.dentro && b.dentro) continue; // ese lado es asfalto de la otra vía
         const [ea, eb] = [de(A, l, a.orilla, { ancha: true, t: 0.05 }), de(B, l, b.orilla, { ancha: true, t: 0.05 })];
         const baja = (q, m) => [q[0], q[1] - m * R, q[2]];
         if (puente) {

@@ -236,7 +236,7 @@ test('el puente Gilberto Echeverri queda continuo entre sus accesos', () => {
 });
 
 // --- la geometría que arma la escena (docs/escena/vias3d.js) ---
-const { armar, leerCuadro, repartir, suavizar } = await import('../docs/escena/vias3d.js');
+const { abocinar, armar, leerCuadro, repartir, suavizar } = await import('../docs/escena/vias3d.js');
 const punto = (x, f = 1) => ({ x, z: 0, y: 2000, w: 7, izq: 0.02, der: -0.02, f });
 const recta = (f = 0) => [punto(0, 1 | f), punto(0.05, f), punto(0.1, f)];
 const Y = 2000 * 1.75 / 1000;
@@ -451,4 +451,13 @@ test('curvas: el eje suavizado pasa a menos de 1 m del dato, no mueve las puntas
   assert.ok(r.length > dato.length && giro(r) < giro(dato) * 0.6, `${giro(r)} contra ${giro(dato)}`);
   assert.ok(r.every((p) => lejos(p) <= 1.001)); assert.deepEqual([r[0].x, r.at(-1).z], [0, 0.034]);
   assert.ok(r.every((p, i) => !i || p.y >= r[i - 1].y)); assert.equal(r.filter((p) => p.f & 8).length, 1); assert.equal(r.filter((p) => p.f & 1).length, 1);
+});
+
+test('ancho: se abre poco a poco y las puntas guardan el suyo; un ramal dentro de otra calzada no lleva banca ni muro', () => {
+  const q = (x, w, z = 0) => ({ x, z, y: 100, w, izq: 0, der: 0, f: 2 << 5 });
+  const r = abocinar([q(0, 10.5), q(0.008, 7), q(0.02, 7), q(0.1, 7)]);
+  assert.deepEqual([r[0].w, r[3].w], [10.5, 7]); assert.ok(Math.abs(r[1].w - 9.7) < 1e-9 && Math.abs(r[2].w - 8.5) < 1e-9);
+  const o = { paso: 0.018, berma: [1, 1, 1, 1, 1, 1], suelo: () => 0 }; const [A, B] = [[q(0, 14), q(0.1, 14)], [q(0, 7, 0.001), q(0.1, 7, 0.001)]];
+  const solas = armar([A], [], o).visibles + armar([B], [], o).visibles;
+  assert.ok(armar([A, B], [], o).visibles < solas);
 });
