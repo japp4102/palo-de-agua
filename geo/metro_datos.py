@@ -9,7 +9,7 @@ El GTFS pone 3 segundos de parada en todas partes. En las lineas A, B y T eso ac
 recorridos parciales de la A traen otros tiempos. Aqui se usa el tiempo de marcha del recorrido completo y se reparte la
 parada para que el total de lo que dicen las horas por estacion del sitio del Metro (diciembre de 2026).
 """
-import collections, csv, heapq, io, json, math, sys, zipfile
+import collections, csv, heapq, io, json, math, struct, sys, zipfile
 from pathlib import Path
 
 from rasante import grafica, rasante
@@ -20,7 +20,8 @@ KX, KZ = 110600.0, 111200.0
 TOTAL = {"LA": 37.5, "LB": 10.5, "TA": 17.8}          # minutos de punta a punta
 PASO, CERCA, PREFIERE = 25, 35, 25                     # buses: metros entre muestras, radio para buscar calle y metros de calle
 # comun que pesan como un punto de costo frente al carril del Metroplus
-MEDIA = {1: 3.2, 2: 5.0, 3: 7.5}                      # media calzada dibujada en metros (la de sombreadores.js)
+MEDIA = {1: 3.2, 2: 5.0, 3: 7.5}                      # media calzada que cabe en cada código de calle, en metros (mediaCalzada de docs/metro.js)
+ARRIMA, CABE = 6.0, 1.3                               # buses: lo más que se corre un punto para entrar a la calzada, y medio bus
 LINEAS = [("LA", "A", "Línea A", "tren", "0960A7"), ("LB", "B", "Línea B", "tren", "F18F06"), ("TA", "T", "Tranvía de Ayacucho", "tranvia", "00933E"),
           ("LH", "H", "Cable H", "cable", "E5097E"), ("LJ", "J", "Cable J", "cable", "FECC0B"), ("LK", "K", "Cable K", "cable", "CBD308"),
           ("LL", "L", "Cable L (Arví)", "cable", "A36A18"), ("LM", "M", "Cable M", "cable", "7030A0"), ("LP", "P", "Cable P (Picacho)", "cable", "E20026"),
@@ -103,14 +104,12 @@ class Calles:
             t = g["highway"]
             if t in ("footway", "path", "steps", "cycleway", "proposed", "construction", "corridor"):
                 continue
-            clase = 3 if t.split("_")[0] in ("motorway", "trunk", "primary") else 2 if t in ("secondary", "tertiary") else 1
             sentido = g.get("oneway") or ("yes" if g.get("junction") in ("roundabout", "circular") else "no")
             doble = sentido not in ("yes", "-1")
             p = [(n, m((q["lat"], q["lon"]))) for n, q in zip(e["nodes"], e["geometry"]) if q]
             if sentido == "-1":
                 p.reverse()
             for (na, a), (nb, b) in zip(p, p[1:]):
-                self._poner(self.dibujo, a, b, (a, b, MEDIA[clase], clase, doble))
                 if t in ("pedestrian", "platform", "track", "elevator", "ladder", "bridleway", "raceway", "rest_area") or a == b:
                     continue
                 # En OSM parte del carril del Metroplus no es highway=busway sino service: se reconoce por el nombre.
@@ -121,6 +120,33 @@ class Calles:
                     self.arcos.append((u, v, pu, pv, dist(pu, pv), peso))
                     self.sale[u].append(k)
                     self._poner(self.red, pu, pv, k)
+        # La calzada, tal como se dibuja: docs/geo/vias (lo escribe calles_pintadas.py), con la cuenta de mediaDe en calle.js.
+        vistos = set()
+        for f in sorted((SALIDA.parent / "vias").glob("*.bin")):
+            b = f.read_bytes()
+            for q in struct.iter_unpack("<4HBBH", b):
+                if q in vistos or q[4] & 7 == 7:
+                    continue
+                vistos.add(q)
+                x0, z0, x1, z1 = [(q[k] + (q[6] >> 4 * k & 15) / 16) / 65535 * (.72 * KX if k % 2 == 0 else .63 * KZ) for k in range(4)]
+                a, c = (x0 - 75.92 * KX, 6.62 * KZ - z0), (x1 - 75.92 * KX, 6.62 * KZ - z1)
+                hw, berma = q[5] / 8, (1.8, 1.0, .7, .7, .7, .7)[q[4] & 7]
+                media = hw * (hw * 1.35 + berma) / (hw + berma)
+                clase = 3 if media >= MEDIA[3] else 2 if media >= MEDIA[2] else 1
+                if a != c:
+                    self._poner(self.dibujo, a, c, (a, c, media, clase, not q[4] & 8))
+
+    def arrimar(self, q):
+        """El punto, corrido hacia el eje de la calle más cercana si el bus no cabía entero en ninguna calzada."""
+        mejor = None
+        for u, v, media, _, _ in self.dibujo.get((int(q[0] // 100), int(q[1] // 100)), ()):
+            x = proyectar(q, u, v)[0]
+            d, cabe = dist(q, x), max(.3, media - CABE)
+            if d <= cabe:
+                return q
+            if d - cabe <= ARRIMA and (not mejor or d - cabe < mejor[0]):
+                mejor = (d - cabe, x[0] + (q[0] - x[0]) * cabe / d, x[1] + (q[1] - x[1]) * cabe / d)
+        return mejor[1:] if mejor else q
 
     @staticmethod
     def _poner(rejilla, a, b, cosa):
@@ -268,6 +294,8 @@ def calzada(calles, c, paradas):
         n = max(1, math.ceil(dist(m(a), m(b)) / 20))
         r += [(round((a[0] + (b[0] - a[0]) * i / n) * 1e5), round((a[1] + (b[1] - a[1]) * i / n) * 1e5)) for i in range(n)]
     r.append((round(c[-1][0] * 1e5), round(c[-1][1] * 1e5)))
+    corridos = [calles.arrimar(m((a / 1e5, b / 1e5))) for a, b in r]
+    r = [(round(z / KZ * 1e5), round(x / KX * 1e5)) for x, z in corridos]
     r = [q for i, q in enumerate(r) if not i or q != r[i - 1]]
     xy = [m((a / 1e5, b / 1e5)) for a, b in r]
     cod = [calles.codigo(a, b) for a, b in zip(xy, xy[1:])]

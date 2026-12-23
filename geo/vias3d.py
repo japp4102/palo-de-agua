@@ -51,6 +51,7 @@ PASO = 10.0
 DESVIO = 4.5                                         # el redondeo no mueve un punto más de esto
 GALIBO = 6.0
 CURVA_DURA = 5.0
+JUNTA = 3.0                                          # peso del límite entre calzadas hermanas
 TOPE_DURO = 5.0                                      # la pendiente máxima pesa más que los demás límites
 PERALTE_MAX = .08
 HONDO_CORTE = 5.0                                    # supuesto: cuánto baja una vía etiquetada cutting
@@ -58,7 +59,9 @@ COBERTURA = 5.0                                      # tierra encima del eje par
 # Orden de decisión: menos sube y baja; luego pasar el tope de pendiente en tramos cortos antes que rellenar o cortar
 # más de RELLENO_MAX; y por encima de VIADUCTO, tablero con pilas.
 RELLENO_MAX, VIADUCTO = 12.0, 15.0
-AFLOJA = 1.5                                         # hasta cuántas veces el tope, solo en esos tramos
+AFLOJA = 1.5                                         # hasta cuántas veces el tope, solo en esos tramos (las secundarias no: su tope ya es 12 %)
+HERMANA, JUNTAS, POR_METRO = 30.0, .7, .3            # calzadas de una misma vía: hasta qué distancia de ejes se amarran, y cuántos metros
+                                                     # de cota se pueden llevar si van pegadas y por cada metro libre entre bordes
 BOMBEO = .02
 TALUD_CORTE, TALUD_LLENO, TALUD_TOPE = 1.0, 1.5, 24.0   # horizontal por vertical, y alcance máximo en metros
 BYTES = 14
@@ -392,6 +395,52 @@ def sobre_el_tren(red, A, obra):
     return pide.items()
 
 
+def hermanas(red, A, cr):
+    """Las dos calzadas de una vía dividida: (punto, a, b, t, metros) cuando el punto de una queda al lado del tramo a-b de la
+    otra. Sin esto cada una seguía su propio suelo y en ladera quedaba entre las dos un muro de hasta 10 m."""
+    a_, b_, u_, m_, e_, k_ = [], [], [], [], [], []
+    for e, (idx, tramos) in enumerate(red.ejes):
+        for k, (w, _) in enumerate(tramos):
+            at = A[w]
+            if at["sentido"] not in ("yes", "-1") or at["tunel"] or at["glorieta"] or CLASES[at["hw"]][0] > 3 or at["hw"].endswith("_link"):
+                continue
+            d = red.xy[idx[k + 1]] - red.xy[idx[k]]
+            largo = float(np.hypot(*d))
+            if largo < .5:
+                continue
+            a_.append(idx[k]); b_.append(idx[k + 1]); u_.append(d / largo); m_.append((red.xy[idx[k]] + red.xy[idx[k + 1]]) / 2); e_.append(e); k_.append(w)
+    arbol = cKDTree(np.array(m_))
+    cruzan = defaultdict(list)                       # donde una pasa por encima de la otra no se amarran
+    eje_de = defaultdict(set)
+    for e, (idx, _) in enumerate(red.ejes):
+        for v in idx.tolist():
+            eje_de[v].add(e)
+    for a, b, t, c, d, s in cr:
+        for i in eje_de[a] & eje_de[b]:
+            for j in eje_de[c] & eje_de[d]:
+                cruzan[min(i, j), max(i, j)].append(red.xy[a])
+    out = []
+    for i in range(len(a_)):
+        v, at = a_[i], A[k_[i]]
+        p, mejor = red.xy[v], None
+        for j in arbol.query_ball_point(p, HERMANA + PASO):
+            o = A[k_[j]]
+            if e_[j] == e_[i] and abs(j - i) < 40 or o["hw"] != at["hw"] or o["puente"] != at["puente"] or abs(u_[i] @ u_[j]) < .9 or v in (a_[j], b_[j]):
+                continue
+            q, r = red.xy[a_[j]], red.xy[b_[j]] - red.xy[a_[j]]
+            t = float((p - q) @ r / (r @ r))
+            lejos = float(np.hypot(*(q + r * t - p)))
+            if not -.05 <= t <= 1.05 or lejos > HERMANA or (mejor and mejor[0] <= lejos):
+                continue
+            if any(np.hypot(*(x - p)) < 150 for x in cruzan.get((min(e_[i], e_[j]), max(e_[i], e_[j])), ())):
+                continue
+            mejor = (lejos, a_[j], b_[j], min(1.0, max(0.0, t)), o["ancho"])
+        if mejor:
+            libre = mejor[0] - (at["ancho"] + mejor[4]) / 2 * 1.35 - 1.4   # entre los bordes que se dibujan (ENSANCHE de calle.js)
+            out.append((v, *mejor[1:4], JUNTAS + POR_METRO * max(0.0, libre)))
+    return out
+
+
 def rasante(red, A, fino, dibujado):
     n = len(red.xy)
     x, z = red.xy.T
@@ -429,6 +478,7 @@ def rasante(red, A, fino, dibujado):
         h = np.maximum(np.hypot(*(red.xy[idx[1:]] - red.xy[idx[:-1]]).T), 1.0)
         for k in range(len(tramos)):
             g = CLASES[A[tramos[k][0]]["hw"]][2]
+            g -= .003 if g == .12 else 0             # el .bin redondea la cota a 6 cm: sin este margen una secundaria pasaba de 12 %
             pendientes.append(len(C)); tramo_de.append((idx[k], idx[k + 1]))
             C.append(((idx[k], idx[k + 1]), (-TOPE_DURO, TOPE_DURO))); lo.append(-g * h[k] * TOPE_DURO); hi.append(g * h[k] * TOPE_DURO)
         for k in range(1, len(idx) - 1):
@@ -453,6 +503,9 @@ def rasante(red, A, fino, dibujado):
     cr = cruces(red, A)
     for a, b, t, c, d, s in cr:
         C.append(((a, b, c, d), (1 - t, t, s - 1, -s))); lo.append(GALIBO); hi.append(np.inf)
+    pares = hermanas(red, A, cr)
+    for v, a, b, t, m in pares:
+        C.append(((v, a, b), (JUNTA, -JUNTA * (1 - t), -JUNTA * t))); lo.append(-m * JUNTA); hi.append(m * JUNTA)
 
     def matriz(filas):
         i = np.repeat(np.arange(len(filas)), [len(f[0]) for f in filas])
@@ -472,8 +525,8 @@ def rasante(red, A, fino, dibujado):
         if vuelta == 2:
             lejos = (obra == 0) & (np.abs(y - td) > RELLENO_MAX)
             e_ = np.array(tramo_de)
-            suaves = hi[np.array(pendientes)] / (np.hypot(*(red.xy[e_[:, 0]] - red.xy[e_[:, 1]]).T).clip(1) * TOPE_DURO) <= .121
-            filas = np.array(pendientes)[(lejos[e_[:, 0]] | lejos[e_[:, 1]]) & suaves]   # las muy empinadas no se aflojan
+            suaves = hi[np.array(pendientes)] / (np.hypot(*(red.xy[e_[:, 0]] - red.xy[e_[:, 1]]).T).clip(1) * TOPE_DURO) <= .101
+            filas = np.array(pendientes)[(lejos[e_[:, 0]] | lejos[e_[:, 1]]) & suaves]   # de 12 % en adelante no se aflojan
             lo[filas] *= AFLOJA; hi[filas] *= AFLOJA
         y = tf.copy()
         q = np.clip(C @ y, lo, hi)
@@ -499,6 +552,8 @@ def rasante(red, A, fino, dibujado):
         if vuelta == 0:
             fijos = np.flatnonzero(obra == 2)
             peso[fijos], tf[fijos] = 100.0, y[fijos]
+    sobra = np.array([abs(y[v] - (1 - t) * y[a] - t * y[b]) - m for v, a, b, t, m in pares])
+    print(f"calzadas hermanas: {len(pares)} puntos amarrados, {int((sobra > .5).sum())} pasan del límite en más de 0,5 m, el peor {sobra.max(initial=0):.1f} m")
     holgura = np.array([(1 - t) * y[a] + t * y[b] - (1 - s) * y[c] - s * y[d] for a, b, t, c, d, s in cr])
     return y, obra, cr, holgura
 

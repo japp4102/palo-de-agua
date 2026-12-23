@@ -111,14 +111,14 @@ function fuera([x, z]) {
 test('los buses van dentro de la calzada dibujada, salvo en los tramos marcados sin calle', () => {
   assert.equal(buses.length, 6);
   for (const { p, linea } of buses) {
-    let sin = 0; let peor = -1e9; let roza = 0;
+    let sin = 0; let peor = -1e9;
     for (let i = 0; i + 1 < p.length; i += 1) {
       const a = aMetros(p[i]); const b = aMetros(p[i + 1]); const l = Math.hypot(b[0] - a[0], b[1] - a[1]);
       if (!p[i].calle) { sin += l; continue; }
-      for (let k = 0, n = Math.max(1, Math.ceil(l / 5)); k <= n; k += 1) { const d = fuera([a[0] + ((b[0] - a[0]) * k) / n, a[1] + ((b[1] - a[1]) * k) / n]); peor = Math.max(peor, d); if (d > 1.3) roza += l / n; }
+      for (let k = 0, n = Math.max(1, Math.ceil(l / 5)); k <= n; k += 1) { const d = fuera([a[0] + ((b[0] - a[0]) * k) / n, a[1] + ((b[1] - a[1]) * k) / n]); peor = Math.max(peor, d); }
     }
-    console.log(linea.id, 'sin calle', Math.round(sin), 'm; peor', peor.toFixed(1), 'a más de 1,3 m del borde', Math.round(roza), 'm');
-    assert.ok(peor <= 3 && roza <= 70, `${linea.id}: ${peor} m fuera, ${roza} m`); // el trazo del bus va a veces por el separador: con el ancho real de cada calzada se sale en unos metros
+    console.log(linea.id, 'sin calle', Math.round(sin), 'm; peor', peor.toFixed(1));
+    assert.ok(peor <= 1.3, `${linea.id}: ${peor} m fuera`);
     assert.ok(sin <= (linea.id === 'O' ? 900 : 400), `${linea.id}: ${sin} m sin calle`); // tope: que la lista no tape un mal ajuste
   }
 });
