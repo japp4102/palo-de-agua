@@ -243,7 +243,7 @@ const Y = 2000 * 1.75 / 1000;
 const vertices = (m) => Array.from({ length: m.datos.length / 15 }, (_, i) => m.datos.subarray(i * 15, i * 15 + 15));
 
 test('la escena arma un corte sin valores rotos y abre el suelo donde va', () => {
-  const m = armar([recta()], [], { paso: 0.012, berma: [1.8], suelo: () => Y + 0.02 });
+  const m = armar([recta()], [], { paso: 0.012, berma: [1.8], suelo: () => Y + 0.008 });
   assert.ok(m.visibles > 0);
   assert.ok(m.datos.every(Number.isFinite));
   const calzada = vertices(m).slice(0, m.visibles).filter((v) => v[7] === 0);
@@ -265,7 +265,7 @@ test('un puente lleva tablero y barandas, sin talud', () => {
   assert.ok(!tipos.has(2) && !tipos.has(3));
   assert.ok(m.limpia > 0 && m.sombra > 0);
   assert.equal(m.hueco, 0, 'bajo un puente el suelo sigue entero');
-  const hundido = armar([recta(2)], [], { paso: 0.012, berma: [1.8], suelo: () => Y + 0.02 });
+  const hundido = armar([recta(2)], [], { paso: 0.012, berma: [1.8], suelo: () => Y + 0.008 });
   assert.ok(hundido.hueco > 0, 'si el suelo tapa el tablero, se abre');
 });
 
@@ -387,4 +387,70 @@ test('sin escalones entre extremos de vía que casi se tocan', () => {
     if (Math.hypot(E[j].x - E[i].x, E[j].z - E[i].z) < 3 && Math.abs(E[j].y - E[i].y) > 3) malos.push([E[i].x, E[i].z, E[j].y - E[i].y]);
   }
   assert.equal(malos.length, 0, JSON.stringify(malos.slice(0, 4)));
+});
+
+// --- trincheras: la calle pintada en vez del corte hondo ---
+const { pintados, estadoEn } = await import('../docs/escena/vias3d.js');
+const metros = (m) => (m * 1.75) / 1000; // altura en unidades de la escena
+/** Vía recta a 2.000 m de cota; `f` lleva la clase en los bits 5 a 7 (0 troncal, 2 primaria). */
+const via = (desde, hasta, f = 2 << 5) => { const n = Math.round((hasta - desde) / 0.05); return Array.from({ length: n + 1 }, (_, i) => punto(desde + ((hasta - desde) * i) / n, (i ? 0 : 1) | f)); };
+/** Suelo plano a `fuera` m sobre la calzada, con un cerro de `cerro` m entre los kilómetros a y b. */
+const lomo = (cerro, a, b, fuera = 0) => (x) => Y + metros(x >= a && x <= b ? cerro : fuera);
+const arma = (tiras, suelo, extra = {}) => armar(tiras, [], { paso: 0.012, berma: [1.8, 1.8, 1.8], suelo, ...extra });
+
+test('trinchera: con más de 6 m de suelo encima (10 en troncal) la vía no va en 3D ni abre el suelo ni apaga la calle', () => {
+  const m = arma([via(0, 0.3)], () => Y + metros(8));
+  for (const k of ['visibles', 'corte', 'borra', 'sombra', 'limpia', 'hueco']) assert.equal(m[k], 0, k);
+  assert.ok(arma([via(0, 0.3)], () => Y + metros(5)).visibles > 0, '5 m: sigue en 3D');
+  assert.ok(arma([via(0, 0.3, 0)], () => Y + metros(8)).visibles > 0, 'troncal con 8 m: sigue en 3D');
+  assert.equal(arma([via(0, 0.3, 0)], () => Y + metros(11)).visibles, 0, 'troncal con 11 m');
+});
+
+test('trinchera: lo pintado se alarga 40 m, la vía llega acostada y se traga los pedazos de menos de 120 m, aunque cambie de tira', () => {
+  const tiras = [via(0, 0.5), via(0.5, 1)];
+  pintados(tiras, { suelo: lomo(8, 0.35, 0.5) });
+  const en = (x) => estadoEn(tiras[x < 0.5 ? 0 : 1], x < 0.5 ? x : x - 0.5);
+  for (const x of [0.32, 0.4, 0.49, 0.53]) assert.ok(en(x).pintado, `${x} km`);
+  for (const x of [0.3, 0.55]) assert.ok(!en(x).pintado && en(x).acostado > 0.5, `${x} km: ${JSON.stringify(en(x))}`);
+  for (const x of [0.2, 0.65, 0.9]) assert.ok(!en(x).pintado && en(x).acostado === 0, `${x} km`);
+  // entre dos cerros quedan 100 m sueltos: pintados; con 200 m, no
+  for (const [b, queda] of [[0.46, true], [0.58, false]]) {
+    const t = [via(0, 1)];
+    pintados(t, { suelo: (x) => Y + metros((x > 0.2 && x < 0.3) || (x > b && x < b + 0.1) ? 8 : 0) });
+    assert.equal(estadoEn(t[0], (0.3 + b) / 2).pintado, queda, `segundo cerro en ${b}`);
+  }
+  // la tira vecina (otro cuadro) también cuenta
+  const sola = [via(0.5, 1)];
+  pintados(sola, { suelo: lomo(8, 0.35, 0.5), contexto: [via(0, 0.5)] });
+  assert.ok(estadoEn(sola[0], 0.02).pintado);
+});
+
+test('trinchera: el túnel sigue igual y el pedazo que llega a su boca no se pinta por corto', () => {
+  const tira = [...via(0, 0.2), ...via(0.2, 0.5, (2 << 5) | 4).slice(1)];
+  tira[tira.findIndex((p) => p.x === 0.2)].f |= 4;
+  pintados([tira], { suelo: (x) => Y + metros(x < 0.06 || x > 0.2 ? 30 : 0) });
+  assert.ok(estadoEn(tira, 0.03).pintado);
+  assert.ok(!estadoEn(tira, 0.15).pintado, 'el acceso a la boca queda en 3D');
+  assert.ok(!estadoEn(tira, 0.35).pintado, 'el túnel no se toca');
+});
+
+test('red bajo los huecos: sus vértices van a la altura del suelo y se dibuja después del cielo, antes del relieve y sin profundidad', () => {
+  const alto = Y + metros(4);
+  const m = arma([via(0, 0.2)], () => alto);
+  assert.ok(m.hueco > 0);
+  assert.ok(vertices(m).slice(-m.hueco).every((v) => Math.abs(v[3] - alto) < 1e-5));
+  const dibujo = readFileSync(url('docs/escena/dibujo.js'), 'utf8');
+  const [cielo, red, suelo] = ["programa('cielo'", 'e.vias3d?.red(', "programa('relieve'"].map((t) => dibujo.indexOf(t));
+  assert.ok(cielo > 0 && cielo < red && red < suelo);
+  assert.match(readFileSync(url('docs/escena/vias3d.js'), 'utf8'), /red\(e, programa\) \{[\s\S]{0,200}depthMask\(false\)/);
+});
+
+test('trinchera: la entrada honda de un portal sigue en 3D si mide hasta 200 m, para no enterrar la boca', () => {
+  for (const [largo, pintado] of [[0.1, false], [0.35, true]]) {
+    const tira = via(0, 1);
+    for (const p of tira) if (p.x >= 0.6) p.f |= 4; // de ahí en adelante, túnel
+    pintados([tira], { suelo: (x) => Y + metros(x > 0.6 - largo ? 30 : 0) });
+    assert.equal(estadoEn(tira, 0.58).pintado, pintado, `entrada de ${largo} km`);
+    if (!pintado) assert.equal(estadoEn(tira, 0.55).acostado, 0);
+  }
 });

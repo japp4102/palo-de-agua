@@ -27,6 +27,10 @@ LIBRE = GALIBO + TABLERO                                     # cara superior del
 CRUCE = (6.247172, -75.569699)                                # San Antonio: la B (layer 3) cruza sobre la A (layer 2)
 CURVA = 0.3                                                  # m de mas que se piden: los que se come la curva vertical
 PISO, PASO, VANO, PILA = 0.9, 25, 30, 1.1                    # m; PILA: medio ancho de la columna dibujada
+# Puentes viales sobre el tren a ras: (lat, lon, cota de la calzada en docs/geo/vias3d). El riel tiene que pasar GALIBO
+# por debajo en las tres mallas; corredor.py baja el suelo de las mallas gruesas para que quepa (bajar_cruces).
+BAJO_PUENTE = [(6.31049, -75.55730, 1440.0)]
+HOLGURA = 0.6                                                # m: lo que se comen la curva vertical y el redondeo
 NO_CARRO = ("footway", "path", "steps", "cycleway", "proposed", "construction", "corridor")
 
 
@@ -118,7 +122,7 @@ def metro_de(q, s, eje):
     return np.maximum.accumulate(fino[i])
 
 
-def resolver(linea, s, piso, deseo, techo, libre, peso, andenes, signos=None):
+def resolver(linea, s, piso, deseo, techo, libre, peso, andenes, duro, signos=None):
     """Nodos cada 100 m y en los extremos de cada anden. Duro: piso, pendiente, anden plano. Blando: lo demas."""
     ventana = 9 if linea != "T" else 5                       # muestras de 10 m: curva vertical de 80 o 40 m
     nod = sorted({0.0, float(s[-1]), *[v for ab in andenes for v in ab]})
@@ -156,9 +160,15 @@ def resolver(linea, s, piso, deseo, techo, libre, peso, andenes, signos=None):
     # El piso y el galibo se exigen en las muestras.
     A.append(fila([-M, cero(N, 3 * N + nd)]))
     b.append(-np.maximum(piso, libre + CURVA))
+    bajo = np.isfinite(duro)
+    if bajo.any():
+        A.append(fila([M[bajo], cero(int(bajo.sum()), 3 * N + nd)]))
+        b.append(duro[bajo])
     c = np.r_[np.zeros(n), peso, np.full(N, 20.0), np.full(N, 300.0), np.full(nd, 8000.0)]
     r = linprog(c, A_ub=sparse.vstack(A).tocsr(), b_ub=np.r_[tuple(b)], A_eq=sparse.csr_matrix(E), b_eq=np.zeros(len(andenes)),
                 bounds=[(None, None)] * n + [(0, None)] * (3 * N + nd), method="highs")
+    if r.status == 2 and signos is not None:                # ese sentido no cabe
+        return None, np.inf
     assert r.status == 0, (linea, r.message)
     z = M @ r.x[:n]
     z = np.convolve(np.pad(z, ventana // 2, mode="edge"), np.ones(ventana) / ventana, "valid")
@@ -235,6 +245,10 @@ def rasante(D, fuentes, medias):
                                          _grafica=(s, gr, gr + RIEL_TRAM, alto, andenes))
             pilas.append([])
             continue
+        duro = np.full(len(s), np.inf)                       # tope bajo los puentes viales
+        for lat, lon, calzada in BAJO_PUENTE:
+            cerca_de = np.hypot(*(eje - a_xz([lat], [lon])[0]).T) < 30
+            duro[cerca_de] = calzada - GALIBO - HOLGURA
         for n_malla, gr in enumerate(suelos):
             # Galibo duro: en viaducto, sobre calle y quebrada; sobre el rio (su agua va 4 m bajo la orilla), en todo caso.
             libre = np.where(alto & (calle | queb), gr + LIBRE, -1e4)
@@ -247,7 +261,7 @@ def rasante(D, fuentes, medias):
                 enc = (cerca < 20) & (np.hypot(*(eje - a_xz(*[[q] for q in CRUCE])[0]).T) < 150)
                 assert enc.any(), "San Antonio sin cruce"
                 libre = np.where(enc, np.maximum(libre, za[n_malla][i] + LIBRE), libre)
-            args = (linea, s, gr + PISO, deseo, techo, libre, np.where(alto, 0.3, 6.0), andenes)
+            args = (linea, s, gr + PISO, deseo, techo, libre, np.where(alto, 0.3, 6.0), andenes, duro)
             if signos is None:                               # el sentido de cada tramo sale de la malla fina
                 z0, _ = resolver(*args)
                 cotas = [float(np.interp((a + b) / 2, s, z0)) for a, b in andenes]

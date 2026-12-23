@@ -22,6 +22,7 @@ import rio
 PENDIENTE, VENTANA = 0.113, 25.0        # tranvía: tope que se pide (el encargo admite 0,12) y largo en que se mide
 BAJO_RIEL = (0.9, 2.8)                  # m entre el suelo y el riel del tren a ras
 SUBE, BAJA = 9.0, 7.0                   # m que un punto puede subir o bajar junto al tren
+ANTES, DESPUES, SUBIDA = 400.0, 250.0, 0.025   # m de suelo que se topa antes y después de un puente; y lo que sube
 SUAVE = 3.0                             # costo de cada metro de diferencia entre puntos vecinos
 TRAM = 14.0                             # y en el corredor del tranvía, donde la malla gruesa hace dientes
 
@@ -116,5 +117,62 @@ def aplicar(fuentes):
     return delta
 
 
+def bajar_cruces():
+    """Baja el suelo donde una malla gruesa sube el tren a ras contra un puente vial (rasante.BAJO_PUENTE). Solo pone topes
+    al suelo junto a ese cruce y toca lo mínimo; correrlo otra vez no cambia nada."""
+    ruta = R.GEO / "relieve.png"
+    d = np.asarray(Image.open(ruta).convert("RGB"), float)
+    h = (d[..., 0] * 256 + d[..., 1]) / 16
+    alto, ancho = h.shape
+    plano = h.ravel()
+    D = json.load(open(R.GEO / "metro.json", encoding="utf8"))
+    ida, vuelta = R.trazo_xz(D["trazos"][0]), R.trazo_xz(D["trazos"][1])
+    s, q0 = R.cada(ida, 10.0)
+    _, v = R.cada(vuelta, 2.0)
+    q1 = v[cKDTree(v).query(q0)[1]]
+    g = np.gradient((q0 + q1) / 2, axis=0)
+    lado = np.c_[-g[:, 1], g[:, 0]] / np.hypot(*g.T)[:, None]
+    filas, hi = [], []
+    for lat, lon, calzada in R.BAJO_PUENTE:
+        s0 = s[np.argmin(np.hypot(*((q0 + q1) / 2 - R.a_xz([lat], [lon])[0]).T))]
+        tope = calzada - R.GALIBO - R.HOLGURA - R.PISO - 0.3          # suelo más alto que deja el riel en el cruce
+        for j in np.flatnonzero((s > s0 - ANTES) & (s < s0 + DESPUES)):
+            for p in (q0, q1):
+                for o in (-2.2, 0, 2.2):                              # las mismas orillas que mira rasante.py
+                    for salto in (1, 2, 3):
+                        n, w = pesos((p[j] + lado[j] * o)[None], salto, alto, ancho)
+                        filas.append((n[0], w[0]))
+                        hi.append(tope + SUBIDA * max(0.0, s[j] - s0 - 40))   # después del cruce el tren sube
+    hi = np.array(hi)
+    m = len(filas)
+    A = sparse.csr_matrix((np.concatenate([f[1] for f in filas]), (np.repeat(np.arange(m), 3), np.concatenate([f[0] for f in filas]))), shape=(m, alto * ancho))
+    A.sum_duplicates()
+    ya = A @ plano
+    if (ya <= hi + 0.05).all():
+        print("cruces con puente: el suelo ya cabe")
+        return
+    nodos = np.unique(A.indices)
+    for _ in range(2):                                                # dos anillos más: la bajada se reparte, sin pozos
+        nodos = np.unique(np.concatenate([nodos + o for o in (0, -1, 1, -ancho, ancho)]))
+    nodos = nodos[(nodos >= 0) & (nodos < alto * ancho)]
+    n = len(nodos)
+    A = A[:, nodos]
+    pares = np.array([(i, j) for o in (1, ancho) for i, j in zip(np.arange(n), np.searchsorted(nodos, nodos + o).clip(0, n - 1)) if nodos[j] == nodos[i] + o])
+    P = len(pares)
+    G = sparse.csr_matrix((np.tile([1.0, -1.0], P), (np.repeat(np.arange(P), 2), pares.ravel())), shape=(P, n))
+    K = sparse.identity(P)
+    # variables: lo que baja cada punto (>= 0) y su diferencia con el vecino. Se topa a 1/16 m bajo lo pedido, por el redondeo.
+    M = sparse.bmat([[-A, None], [G, -K], [-G, -K]]).tocsr()
+    r = linprog(np.r_[np.ones(n), np.full(P, SUAVE)], A_ub=M, b_ub=np.r_[hi - 0.07 - ya, np.zeros(2 * P)], bounds=[(0, t) for t in np.clip(plano[nodos] - hi.min() + 2.0, 0, 14)] + [(0, None)] * P, method="highs")
+    assert r.status == 0, r.message
+    baja = r.x[:n]
+    plano = plano.copy()
+    plano[nodos] -= np.floor(baja * 16 + 0.5) / 16
+    u = np.round(plano.reshape(alto, ancho) * 16).astype("u2")
+    Image.fromarray(np.dstack([u >> 8, u & 255, np.zeros_like(u)]).astype("u1")).save(ruta, optimize=True)
+    print(f"cruces con puente: {int((baja > 0.05).sum())} puntos bajan, máximo {baja.max():.1f} m, media {baja[baja > 0.05].mean():.1f} m")
+
+
 if __name__ == "__main__":
     aplicar(Path(sys.argv[1]) if len(sys.argv) > 1 else Path(__file__).resolve().parents[2])
+    bajar_cruces()

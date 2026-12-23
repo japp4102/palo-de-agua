@@ -189,3 +189,42 @@ test('ningún puente vial de los cruces revisados atraviesa el viaducto del tren
     }
   }
 });
+
+// OpenStreetMap: en toda la red solo aquí la vía pasa por debajo del tren (la B va en layer 3 sobre la Autopista Sur, layer 1).
+const POR_DEBAJO = [[6.25110, -75.57944]];
+test('todo puente vial que cruza A o B queda 5 m o más por encima del riel (o por debajo, donde OpenStreetMap lo dice), en las tres mallas', async () => {
+  const { leerCuadro } = await import('../docs/escena/vias3d.js');
+  const ix = JSON.parse(readFileSync(new URL('vias3d/indice.json', geo)));
+  const rejilla = new Map(); const celda = (x, z) => [Math.floor(x / 0.25), Math.floor(z / 0.25)];
+  for (const c of Object.keys(ix.cuadros)) for (const t of leerCuadro(new Uint8Array(readFileSync(new URL(`vias3d/${c}.bin`, geo))), ix, c)) {
+    for (let i = 0; i + 1 < t.length; i += 1) if (t[i].f & 2) {
+      const [a, b] = celda((t[i].x + t[i + 1].x) / 2, (t[i].z + t[i + 1].z) / 2);
+      for (let u = -1; u <= 1; u += 1) for (let v = -1; v <= 1; v += 1) rejilla.set(`${a + u},${b + v}`, [...(rejilla.get(`${a + u},${b + v}`) ?? []), [t[i], t[i + 1]]]);
+    }
+  }
+  for (const malla of [1, 2, 3]) {
+    let cruces = 0; const malos = [];
+    for (const k of [0, 1, 2, 3]) {
+      let antes = null;
+      for (const m of cada(k, 4)) {
+        const q = M.en(k, m); const p = { m, x: aX(q.lon), z: aZ(q.lat) };
+        for (const [a, b] of antes ? rejilla.get(celda(p.x, p.z).join()) ?? [] : []) {
+          const [rx, rz, sx, sz] = [p.x - antes.x, p.z - antes.z, b.x - a.x, b.z - a.z]; const den = rx * sz - rz * sx;
+          if (Math.abs(den) < 0.25 * Math.hypot(rx, rz) * Math.hypot(sx, sz)) continue;
+          const u = ((a.x - antes.x) * sz - (a.z - antes.z) * sx) / den; const v = ((a.x - antes.x) * rz - (a.z - antes.z) * rx) / den;
+          if (u < 0 || u >= 1 || v < 0 || v >= 1) continue;
+          const x = antes.x + rx * u; const z = antes.z + rz * u;
+          terreno.salto = malla;
+          const riel = (cotaTablero(M.altura(k, antes.m + (p.m - antes.m) * u, malla), terreno.enMalla(x, z)) * 1000) / EXAGERACION;
+          const sobre = a.y + (b.y - a.y) * v - riel;
+          const debajo = POR_DEBAJO.some(([lat, lon]) => Math.hypot(x - aX(lon), z - aZ(lat)) < 0.03);
+          cruces += 1;
+          if ((debajo ? -sobre : sobre) < 5) malos.push(`${z.toFixed(3)},${x.toFixed(3)} trazo ${k}: ${sobre.toFixed(1)} m`);
+        }
+        antes = p;
+      }
+    }
+    assert.ok(cruces >= 50, `malla ${malla}: ${cruces} cruces`);
+    assert.deepEqual(malos, [], `malla ${malla}`);
+  }
+});

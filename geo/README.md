@@ -30,7 +30,7 @@ perfil por cada una de las tres mallas del relieve: andenes horizontales, entre 
 elevado: va 0,1 m sobre el suelo, sin columnas, y sus paradas son plataformas bajas. Para eso `corredor.py` (después de
 `escena_datos.py`, dos o tres veces, con `metro_datos.py` entre una y otra) amolda el relieve: deja el corredor del tranvía en 12 % o menos
 y sube el suelo donde el tren a ras quedaba colgado. Son cambios propios al relieve, no un levantamiento; `relieve_base.png` guarda el
-suelo sin amoldar. Junto al tren a ras, la orilla del río se dibuja corrida hasta 7 m del eje de la vía (deducido).
+suelo sin amoldar. El mismo `corredor.py` baja el suelo donde una malla gruesa subía el tren a ras contra un puente vial (`BAJO_PUENTE` en `rasante.py`), para que en las tres queden 5 m entre el riel y la calzada. Junto al tren a ras, la orilla del río se dibuja corrida hasta 7 m del eje de la vía (deducido).
 Son supuestos propios el espesor del tablero (1,2 m), el largo de los andenes (130 m; tranvía 40) y las columnas cada 30 m, corridas
 para que no caigan en la calzada ni en el agua. Cada sentido va por su vía de OpenStreetMap. 
 

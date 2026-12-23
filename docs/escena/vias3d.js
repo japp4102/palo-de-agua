@@ -6,6 +6,10 @@
 // calzada, la cuneta y los taludes, que terminan justo en el suelo. En relleno el talud baja por encima del terreno. Se
 // calcula contra la malla que se está dibujando, así que sirve en las tres calidades. En el borde de la ventana todo se
 // acuesta sobre el suelo para que el paso a las calles pintadas sea gradual.
+//
+// Trincheras: donde el suelo dibujado queda muy por encima de la calzada (6 m; troncales 10 m) y no hay túnel, la vía no va
+// en 3D ni abre el suelo: queda la calle pintada (salvo la entrada corta a una boca de túnel). El tramo pintado se alarga, se traga los pedazos 3D cortos y la vía se
+// acuesta sobre el suelo antes de llegar a él. Detrás de todo hueco va además una red de tierra (v3dRed): nunca se ve cielo.
 import { EXAGERACION, RELIEVE, aLat, aLon } from './geo.js';
 import { pedir as traer } from './pedir.js';
 import { visor } from './relieve.js';
@@ -22,6 +26,11 @@ const [CALZADA, BERMA, CORTE, LLENO, CONCRETO, BARANDA, BOCA] = [0, 1, 2, 3, 4, 
 const CARA = 1.2; // m: donde la ladera es tan empinada que el talud nunca sale, cara de roca pegada a la vía
 const QUIEBRE = 0.8; // m: lo más que puede salir de más un talud por cada metro de vía; así no salta entre secciones
 const CELDA = 0.04; // km de cada celda para saber si otra vía está al lado
+const HONDO = [10, 6]; // m de suelo sobre la calzada a partir de los cuales no va en 3D: troncales y las demás
+const ALARGA = 0.04; // km que el tramo pintado se alarga a cada lado
+const SUELTO = 0.12; // km: un pedazo 3D más corto que esto junto a lo pintado también queda pintado
+const PASA = 0.04; // km en los que la vía se acuesta sobre el suelo antes de lo pintado
+const ENTRADA = 0.2; // km: el corte hondo que llega a una boca y mide hasta esto es la entrada del portal y sigue en 3D
 
 const v = (x) => x.toFixed(4);
 const CAJA = `uniform vec4 uVen;uniform float uAncho;
@@ -32,7 +41,7 @@ void main(){vec2 u=(a.xz-uVen.xy)/uVen.z;gl_Position=vec4(u*2.-1.,0.,1.);}`, `ou
 PROGRAMAS.v3d = [`${CAJA}
 out vec3 p;out vec4 q;flat out vec3 m;
 void main(){
-  float k=borde(a.xz);vec3 w=a;w.y=mix(b.x+.0008,a.y,k);
+  float k=borde(a.xz)*(1.-nm.w);vec3 w=a;w.y=mix(b.x+.0008,a.y,k);
   // La calzada se dibuja un tercio más ancha que la medida, y de lejos nunca baja de unos puntos de pantalla: se lee
   // igual que las calles pintadas y sin serrucho.
   if(nm.z>.5)w.xz+=nm.xy*max(b.w*.00035,length(w-uOjo)*uAncho-b.w*.001);
@@ -85,6 +94,22 @@ void main(){
   c=pintaLluvia(c,p.xz,.50+.42*n.y,.55);c+=destello(p.xz,26.)*.5;
   o=vec4(fin(neblina(c,v/ds,ds)),1.);}`];
 PROGRAMAS.v3d[1] = PROGRAMAS.v3d[1].replace('__COLOR__', `${TROZOS.COLOR}${TROZOS.PINTA_LLUVIA}`);
+// La red bajo los huecos: los mismos triángulos, a la altura del suelo (b.x), con tierra y pasto. Se dibuja antes del
+// relieve y sin escribir profundidad, así que solo se ve donde nada más tapa el hueco.
+PROGRAMAS.v3dRed = [`in vec3 a;in vec4 b;out vec3 p;
+void main(){p=vec3(a.x,b.x,a.z);gl_Position=uV*vec4(p,1.);}`,
+`${TROZOS.COLOR}${TROZOS.PINTA_LLUVIA}
+in vec3 p;out vec4 o;
+void main(){
+  vec3 v=p-uOjo;float ds=length(v);
+  vec3 n=normalize(cross(dFdx(p),dFdy(p)));if(n.y<0.)n=-n;
+  float grano=N(p.xz*90.),mancha=N(p.xz*14.+3.),so=texture(tSombra,uvR(p.xz)).r,ciudad=texture(tFormas,uvR(p.xz)).a;
+  vec3 b=mix(vec3(.12,.235,.10),vec3(.26,.37,.145),mancha*.9);
+  b=mix(b,vec3(.36,.27,.17),smoothstep(.45,.75,N(p.xz*40.))*.55)*(.78+.44*grano);
+  vec3 c=b*(uLuzColor*max(dot(n,uLuz),0.)*so+uAmbiente*(.55+.45*n.y));
+  c+=uNoche*vec3(1.,.50,.19)*smoothstep(.02,.32,ciudad)*.10;
+  c=pintaLluvia(c,p.xz,.50+.42*n.y,.55);c+=destello(p.xz,26.)*.5;
+  o=vec4(fin(neblina(c,v/ds,ds)),1.);}`];
 
 /** Puntos de un cuadro .bin: tiras de {x, z (escena), y (metros), w, izq, der, f}. */
 export function leerCuadro(bytes, indice, clave) {
@@ -125,13 +150,117 @@ export function repartir(tira, paso) {
 }
 
 /**
- * Arma los triángulos de un cuadro. Devuelve { datos, corte, visibles, borra, sombra }: en el búfer van seguidos lo que
- * recorta el suelo, lo que solo se ve, la franja que borra la calle pintada, la sombra de los puentes y la franja sin árboles.
- * suelo(x, z): altura del terreno dibujado. otra(x, z, mia, s): cota de otra vía en ese punto, o null.
+ * Qué pedazos de cada tira quedan como calle pintada en la malla que se dibuja. Deja en tira.via3d las muestras cada 10 m:
+ * {s, pintado, acostado} (acostado: 1 = la vía va pegada al suelo, 0 = en su cota). Mira también las tiras de `contexto`
+ * (los cuadros vecinos), para que el paso siga de una tira a la otra, pero solo anota las de `tiras`.
  */
-export function armar(tiras, bocas, { paso, berma, clases = 6, suelo, otra = () => null }) {
+export function pintados(tiras, { suelo, contexto = [] }) {
+  const nodos = []; const rejilla = new Map(); const extremos = [];
+  const llave = (i, j) => i * 1000003 + j;
+  const une = (a, b, largo) => { a.vec.push([b, largo]); b.vec.push([a, largo]); };
+  const todas = [...tiras, ...contexto];
+  const muestras = todas.map((tira) => {
+    const p = repartir(tira, 0.01).map((q) => {
+      const alto = suelo(q.x, q.z) / M - q.y; // m de suelo por encima de la calzada
+      const n = { x: q.x, z: q.z, s: q.s, f: q.f, alto, tira, vec: [], hondo: false, tunel: false };
+      nodos.push(n);
+      n.portal = false;
+      const k = llave(Math.floor(q.x / 0.002), Math.floor(q.z / 0.002));
+      if (!rejilla.has(k)) rejilla.set(k, []);
+      rejilla.get(k).push(n);
+      return n;
+    });
+    for (let i = 0; i + 1 < p.length; i += 1) {
+      if (p[i].f & TUNEL) { p[i].tunel = p[i + 1].tunel = true; continue; }
+      une(p[i], p[i + 1], p[i + 1].s - p[i].s);
+      for (const n of [p[i], p[i + 1]]) if (n.alto > HONDO[Math.min(1, n.f >> 5)]) n.hondo = true;
+    }
+    extremos.push(p[0], p.at(-1));
+    return p;
+  });
+  for (const e of extremos) {
+    const [i, j] = [Math.floor(e.x / 0.002), Math.floor(e.z / 0.002)];
+    for (let u = -1; u <= 1; u += 1) for (let v = -1; v <= 1; v += 1) for (const n of rejilla.get(llave(i + u, j + v)) ?? []) {
+      const d = Math.hypot(n.x - e.x, n.z - e.z);
+      if (n.tira !== e.tira && d < 0.0005) une(e, n, d);
+    }
+  }
+  // La entrada de cada portal: desde la boca, mientras siga hondo. Si es corta se queda en 3D, para no enterrar la boca.
+  for (const boca of nodos.filter((n) => n.tunel && n.vec.length)) {
+    const lejos = new Map([[boca, 0]]); const cola = [boca]; let largo = 0;
+    for (let k = 0; k < cola.length && largo <= ENTRADA; k += 1) {
+      for (const [o, l] of cola[k].vec) {
+        const d = lejos.get(cola[k]) + l;
+        if (lejos.has(o) || !(o.hondo || d <= 0.02)) continue;
+        lejos.set(o, d); cola.push(o); if (o.hondo) largo = Math.max(largo, d);
+      }
+    }
+    if (largo <= ENTRADA) for (const n of cola) n.portal = true;
+  }
+  for (const n of nodos) if (n.portal) n.hondo = false;
+  /** Distancia por la red desde los nodos de partida, hasta `tope`. */
+  const desde = (partida, tope, campo) => {
+    for (const n of nodos) n[campo] = Infinity;
+    const cola = nodos.filter(partida); for (const n of cola) n[campo] = 0;
+    for (let k = 0; k < cola.length; k += 1) {
+      const n = cola[k];
+      for (const [o, l] of n.vec) { const d = n[campo] + l; if (d <= tope && d < o[campo] - 1e-9 && !o.portal) { o[campo] = d; cola.push(o); } }
+    }
+  };
+  desde((n) => n.hondo, ALARGA + 1e-6, 'd');
+  for (const n of nodos) n.pintado = n.d <= ALARGA + 1e-6;
+  // Pedazos 3D sueltos y cortos junto a lo pintado. Los que llegan a una boca de túnel se quedan: su portal va en 3D.
+  const visto = new Set();
+  for (const inicio of nodos) {
+    if (inicio.pintado || inicio.portal || visto.has(inicio) || !inicio.vec.length) continue;
+    const grupo = [inicio]; visto.add(inicio);
+    let largo = 0; let toca = false; let boca = false;
+    for (let k = 0; k < grupo.length; k += 1) {
+      if (grupo[k].tunel) boca = true;
+      for (const [o, l] of grupo[k].vec) {
+        if (o.pintado) { toca = true; largo += l; continue; }
+        largo += l / 2; // cada tramo de adentro se cuenta desde sus dos puntas
+        if (!visto.has(o)) { visto.add(o); grupo.push(o); }
+      }
+    }
+    if (toca && !boca && largo < SUELTO) for (const n of grupo) n.pintado = true;
+  }
+  desde((n) => n.pintado, PASA, 'e');
+  tiras.forEach((tira, i) => {
+    const p = muestras[i];
+    tira.via3d = {
+      s: p.map((n) => n.s),
+      pintado: p.map((n) => n.pintado),
+      // Un puente con aire debajo no se acuesta: se caería al fondo.
+      acostado: p.map((n) => {
+        if (n.pintado) return 1;
+        const t = Math.max(0, 1 - n.e / PASA);
+        return t * t * (3 - 2 * t) * (n.f & PUENTE ? Math.max(0, Math.min(1, (n.alto + 4) / 2)) : 1);
+      }),
+    };
+  });
+}
+
+/** Estado de la tira a `s` km de su comienzo: {pintado, acostado}. */
+export function estadoEn(tira, s) {
+  const v = tira.via3d;
+  if (!v) return { pintado: false, acostado: 0 };
+  let a = 0; let b = v.s.length - 1;
+  while (b - a > 1) { const c = (a + b) >> 1; if (v.s[c] <= s) a = c; else b = c; }
+  const u = Math.max(0, Math.min(1, (s - v.s[a]) / Math.max(1e-9, v.s[b] - v.s[a])));
+  return { pintado: v.pintado[u < 0.5 ? a : b], acostado: v.acostado[a] + (v.acostado[b] - v.acostado[a]) * u };
+}
+
+/**
+ * Arma los triángulos de un cuadro. Devuelve { datos, corte, visibles, borra, sombra }: en el búfer van seguidos lo que
+ * recorta el suelo, lo que solo se ve, la franja que borra la calle pintada, la sombra de los puentes, la franja sin
+ * árboles y el hueco. suelo(x, z): altura del terreno dibujado. otra(x, z, mia, s): cota de otra vía en ese punto, o null.
+ * contexto: tiras de los cuadros vecinos (ver pintados). Los tramos pintados no dejan ningún triángulo.
+ */
+export function armar(tiras, bocas, { paso, berma, clases = 6, suelo, otra = () => null, contexto = [] }) {
+  pintados(tiras, { suelo, contexto });
   const partes = { corte: [], resto: [], borra: [], sombra: [], limpia: [], hueco: [] };
-  const punto = (arr, q, kind, o = {}) => arr.push(q[0], q[1], q[2], o.g ?? q[1], o.u ?? 0, o.s ?? 0, o.hw ?? 0, kind, o.via ?? 0, o.hondo ?? 0, o.t ?? 0, o.lat?.[0] ?? 0, o.lat?.[1] ?? 0, o.ancha ? 1 : 0, 0);
+  const punto = (arr, q, kind, o = {}) => arr.push(q[0], q[1], q[2], o.g ?? q[1], o.u ?? 0, o.s ?? 0, o.hw ?? 0, kind, o.via ?? 0, o.hondo ?? 0, o.t ?? 0, o.lat?.[0] ?? 0, o.lat?.[1] ?? 0, o.ancha ? 1 : 0, o.acostado ?? 0);
   // Cuatro esquinas: a y b en una sección, c y d en la siguiente.
   const cara = (arr, a, b, c, d, kind, oa = {}, ob = oa, oc = oa, od = ob) => {
     punto(arr, a, kind, oa); punto(arr, b, kind, ob); punto(arr, c, kind, oc);
@@ -144,7 +273,7 @@ export function armar(tiras, bocas, { paso, berma, clases = 6, suelo, otra = () 
       const clase = Math.min(clases - 1, q.f >> 5); const hw = q.w / 2; const bm = Math.max(0.7, berma[clase] ?? 0);
       const alza = (6 - clase) * 0.04; // metros: la vía mayor queda encima donde dos se pisan
       const en = (lado, d, pend) => [q.x + (q.nx * lado * d) / 1000, (q.y + alza + pend * Math.min(d, hw + bm)) * M, q.z + (q.nz * lado * d) / 1000];
-      const s = { q, hw, bm, clase, via: q.f & UNVIA ? 1 : 0, lados: [] };
+      const s = { q, hw, bm, clase, via: q.f & UNVIA ? 1 : 0, lados: [], ...estadoEn(tira, q.s) };
       for (const [lado, pend] of [[-1, q.izq], [1, q.der]]) {
         const carril = en(lado, hw, pend); const orilla = en(lado, hw + bm, pend);
         const L = { lado, carril, orilla };
@@ -200,10 +329,10 @@ export function armar(tiras, bocas, { paso, berma, clases = 6, suelo, otra = () 
 
     for (let i = 0; i + 1 < secciones.length; i += 1) {
       const A = secciones[i]; const B = secciones[i + 1];
-      if (A.q.f & TUNEL) continue;
+      if (A.q.f & TUNEL || estadoEn(tira, (A.q.s + B.q.s) / 2).pintado) continue;
       const puente = A.q.f & PUENTE;
       const gs = (q) => suelo(q[0], q[2]);
-      const de = (S, L, q, extra = {}) => ({ g: gs(q), s: S.q.s, hw: S.hw, via: S.via, hondo: S.clase, lat: [S.q.nx * L, S.q.nz * L], ...extra });
+      const de = (S, L, q, extra = {}) => ({ g: gs(q), acostado: S.acostado, s: S.q.s, hw: S.hw, via: S.via, hondo: S.clase, lat: [S.q.nx * L, S.q.nz * L], ...extra });
       const centro = (S) => [S.q.x, (S.q.y + (6 - Math.min(clases - 1, S.q.f >> 5)) * 0.04) * M, S.q.z];
       const [al, ar] = A.lados; const [bl, br] = B.lados;
       const ca = centro(A); const cb = centro(B);
@@ -219,7 +348,7 @@ export function armar(tiras, bocas, { paso, berma, clases = 6, suelo, otra = () 
           if (gs(a.orilla) > a.orilla[1] || gs(b.orilla) > b.orilla[1] || gs(ca) > ca[1]) {
             const arriba = (q) => [q[0], Math.max(q[1], gs(q)), q[2]];
             cara(partes.resto, a.orilla, arriba(a.orilla), b.orilla, arriba(b.orilla), CONCRETO, de(A, l, a.orilla), de(A, l, a.orilla), de(B, l, b.orilla), de(B, l, b.orilla));
-            cara(partes.hueco, ca, a.orilla, cb, b.orilla, 0);
+            cara(partes.hueco, ca, a.orilla, cb, b.orilla, 0, { g: gs(ca) }, { g: gs(a.orilla) }, { g: gs(cb) }, { g: gs(b.orilla) });
           }
         } else if (a.pie && b.pie) {
           const t = (S, q, k) => de(S, l, q, { t: k, hondo: (S === A ? a : b).hondo });
@@ -239,7 +368,7 @@ export function armar(tiras, bocas, { paso, berma, clases = 6, suelo, otra = () 
           }
           // El hueco del suelo: la calzada siempre, y en corte todo lo que ocupa el talud.
           const ea = a.tipo === CORTE ? a.pie : a.orilla; const eb = b.tipo === CORTE ? b.pie : b.orilla;
-          cara(partes.hueco, ca, ea, cb, eb, 0);
+          cara(partes.hueco, ca, ea, cb, eb, 0, { g: gs(ca) }, { g: gs(ea) }, { g: gs(cb) }, { g: gs(eb) });
           // Entre dos secciones el suelo puede subir por encima del borde de ese hueco: se cierra siguiendo el terreno,
           // para que no quede una rendija.
           if ((a.tipo === CORTE || b.tipo === CORTE) && !a.junto && !b.junto) {
@@ -273,7 +402,7 @@ export function armar(tiras, bocas, { paso, berma, clases = 6, suelo, otra = () 
     // Pilas cada tanto bajo los puentes, desde el tablero hasta el suelo.
     for (const S of secciones) {
       const { q } = S;
-      if (!(q.f & PILA)) continue;
+      if (!(q.f & PILA) || S.pintado || S.acostado > 0.05) continue;
       const tope = q.y * M - 1.5 * R; const pie = suelo(q.x, q.z) - 2 * M;
       if (tope - pie < 3 * M) continue;
       const lat = Math.max(1.4, S.hw * 0.62) / 1000; const lon = 0.9 / 1000;
@@ -326,6 +455,7 @@ export function crearVias3d(g, base, cancelar, terreno) {
   let ventana = [0, 0, 1, 0];
   let clave = '';
   let vez = 0;
+  let armadas = 0;
   let dibujables = [];
   let rotulos = [];
 
@@ -349,14 +479,14 @@ export function crearVias3d(g, base, cancelar, terreno) {
     }
     return mejor?.p ?? null;
   }
-  const otra = (x, z, mia) => alLado(x, z, (p, d) => p.tira !== mia && !p.alto && d < 0.0005)?.y ?? null;
+  const otra = (x, z, mia) => alLado(x, z, (p, d) => p.tira !== mia && !p.alto && d < 0.0005 && !estadoEn(p.tira, p.s).pintado)?.y ?? null;
   // La usan los buses: la cota de la calzada bajo (x, z) más cercana a la altura que traían.
   terreno.alturaVia = (x, z, cerca) => {
     if (ventana[3] !== 1) return null;
     let mejor = null;
     for (let i = -1; i <= 1; i += 1) for (let j = -1; j <= 1; j += 1) {
       for (const p of vecinas.get(celda(x + i * CELDA, z + j * CELDA)) ?? []) {
-        if (p.f & TUNEL || Math.hypot(p.x - x, p.z - z) > p.r + 0.006) continue;
+        if (p.f & TUNEL || Math.hypot(p.x - x, p.z - z) > p.r + 0.006 || estadoEn(p.tira, p.s).acostado > 0.5) continue;
         const d = Math.abs(p.y * M - cerca);
         if (!mejor || d < mejor.d) mejor = { d, y: p.y * M };
       }
@@ -402,13 +532,25 @@ export function crearVias3d(g, base, cancelar, terreno) {
     return destino;
   }
 
+  /** Los cuadros de alrededor que ya llegaron: con ellos el paso entre 3D y calle pintada sigue de un cuadro al otro. */
+  function vecinosDe(c) {
+    const [f, k] = c.clave.split('_').map(Number);
+    const lista = [];
+    for (let i = -1; i <= 1; i += 1) for (let j = -1; j <= 1; j += 1) {
+      const q = (i || j) && cuadros.get(`${f + i}_${k + j}`);
+      if (q) lista.push(q);
+    }
+    return lista;
+  }
+  const porArmar = (c, salto, paso) => !c.malla || c.salto !== salto || c.paso !== paso || vecinosDe(c).some((q) => q.tiras && !c.con.has(q.clave));
   function mallaDe(c, salto, paso) {
-    if (c.malla && c.salto === salto && c.paso === paso) return;
-    const b = armar(c.tiras, c.bocas, { paso, berma: indice.berma, suelo: (x, z) => terreno.enMalla(x, z), otra });
+    const con = vecinosDe(c).filter((q) => q.tiras);
+    const b = armar(c.tiras, c.bocas, { paso, berma: indice.berma, suelo: (x, z) => terreno.enMalla(x, z), otra, contexto: con.flatMap((q) => q.tiras) });
+    c.con = new Set(con.map((q) => q.clave));
     soltar(c);
     const buf = g.buffer(b.datos); const paso4 = FLOTANTES * 4;
     const [f, k] = c.clave.split('_').map(Number); const [cx, cz] = [RELIEVE.ancho / indice.nx, RELIEVE.alto / indice.nz];
-    c.malla = { ...b, centro: [RELIEVE.x0 + (k + 0.5) * cx, 3, RELIEVE.z0 + (f + 0.5) * cz], radio: Math.hypot(cx, cz) / 2 + 2.6, datos: null, buf, v: g.malla([[0, buf, 3, gl.FLOAT, false, paso4, 0], [1, buf, 4, gl.FLOAT, false, paso4, 12], [2, buf, 4, gl.FLOAT, false, paso4, 28], [4, buf, 4, gl.FLOAT, false, paso4, 44]]) };
+    c.malla = { ...b, id: (armadas += 1), centro: [RELIEVE.x0 + (k + 0.5) * cx, 3, RELIEVE.z0 + (f + 0.5) * cz], radio: Math.hypot(cx, cz) / 2 + 2.6, datos: null, buf, v: g.malla([[0, buf, 3, gl.FLOAT, false, paso4, 0], [1, buf, 4, gl.FLOAT, false, paso4, 12], [2, buf, 4, gl.FLOAT, false, paso4, 28], [4, buf, 4, gl.FLOAT, false, paso4, 44]]) };
     c.salto = salto; c.paso = paso;
   }
   function soltar(c) { if (c.malla) { g.soltar('VertexArray', c.malla.v); g.soltar('Buffer', c.malla.buf); c.malla = null; } }
@@ -462,16 +604,17 @@ export function crearVias3d(g, base, cancelar, terreno) {
       for (const [, q] of toca) {
         q.uso = vez;
         if (q.estado !== 'listo') continue;
-        if (!q.malla || q.salto !== terreno.salto || q.paso !== paso) { if (armados >= 2) continue; mallaDe(q, terreno.salto, paso); armados += 1; }
-        dibujables.push(q.malla);
+        // Se espera a los vecinos que vienen en camino, para no armar dos veces.
+        if (porArmar(q, terreno.salto, paso) && armados < 2 && !vecinosDe(q).some((o) => o.estado === 'pidiendo')) { mallaDe(q, terreno.salto, paso); armados += 1; }
+        if (q.malla) dibujables.push(q.malla);
       }
-      this.faltaArmar = toca.some(([, q]) => q.estado === 'listo' && (!q.malla || q.salto !== terreno.salto));
+      this.faltaArmar = toca.some(([, q]) => q.estado === 'listo' && porArmar(q, terreno.salto, paso));
       for (const q of cuadros.values()) if (vez - q.uso > 600) soltar(q);
 
       const tam = liviana ? 1024 : 2048;
       const d = preparar3(tam);
       ventana = [x0, z0, lado, 1];
-      const nueva = `${x0.toFixed(3)} ${z0.toFixed(3)} ${lado} ${terreno.salto} ${dibujables.map((m) => m.corte).join()}`;
+      const nueva = `${x0.toFixed(3)} ${z0.toFixed(3)} ${lado} ${terreno.salto} ${dibujables.map((m) => m.id).join()}`;
       if (nueva === clave) return;
       clave = nueva;
       // Mientras se escribe, la textura no puede estar puesta en su unidad de lectura.
@@ -500,6 +643,14 @@ export function crearVias3d(g, base, cancelar, terreno) {
       if (u.tZona) gl.uniform1i(u.tZona, U.zona);
       if (u.tLejos) gl.uniform1i(u.tLejos, U.lejos);
       if (u.uV3d) gl.uniform4fv(u.uV3d, ventana);
+    },
+    /** La red bajo los huecos: después del cielo y antes del suelo, sin escribir profundidad. */
+    red(e, programa) {
+      if (ventana[3] !== 1 || !dibujables.length) return;
+      programa('v3dRed', e);
+      gl.depthMask(false);
+      for (const m of dibujables) if (m.hueco) { gl.bindVertexArray(m.v); gl.drawArrays(gl.TRIANGLES, m.visibles + m.borra + m.sombra + m.limpia, m.hueco); }
+      gl.depthMask(true);
     },
     /** La vía, justo después del suelo. programa(nombre) es el de dibujo.js. */
     dibujar(e, programa) {

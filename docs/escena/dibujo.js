@@ -313,6 +313,7 @@ export function crearDibujo(g, terreno) {
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
       triangulos += 2;
       if (!malla) return;
+      e.vias3d?.red(e, programa); // tierra bajo los huecos del suelo: antes del relieve
 
       gl.enable(gl.DEPTH_TEST);
       gl.depthFunc(gl.LEQUAL);
