@@ -2,7 +2,7 @@
 
 Cada tramo trae el ancho y el sentido reales de OpenStreetMap, con las mismas reglas que las vías en 3D (vias3d.atributos),
 para que las dos se dibujen iguales. Donde la vía también va en 3D el tramo lo dice, y el resto de ese eje usa la misma
-planta suavizada: así las dos se tocan en el mismo punto. Lo llama vias3d.py al final.
+planta suavizada cerca del empalme: así las dos se tocan en el mismo punto. Lo llama vias3d.py al final.
 
 Registro de 12 bytes, sobre toda la caja: x0 z0 x1 z1 (u16), clase y marcas (u8), ancho en cuartos de metro (u8) y cuatro
 medios bytes con la parte fina de cada coordenada (1/16 de paso, unos 8 cm).
@@ -16,6 +16,7 @@ UNA, EN3D, SINRAYA, CRUCE_A, CRUCE_B = 8, 16, 32, 64, 128     # los 3 bits bajos
 FUERA = {"footway", "path", "steps", "cycleway", "proposed", "construction", "corridor"}
 SIN_CARROS = {"pedestrian", "track", "platform", "bridleway", "raceway", "rest_area", "ladder", "elevator"}
 CUADROS = 24
+VUELVE = 80.0                                        # m en que la calle pintada pasa de la planta suavizada a la del dato
 TOLERA = .4                                          # m que un punto puede salirse de la recta sin guardarse
 
 
@@ -74,7 +75,13 @@ def escribir(salida, vistas, V, red=None, perfiles=()):
     if red is not None:
         nodo = {v: n for n, v in red.nudo.items()}
         for (idx, tramos), f in zip(red.ejes, perfiles):
-            p = red.xy[idx]
+            s, si = f["s"], np.flatnonzero(~f["sobra"])
+            lejos = np.full(len(s), np.inf)
+            if len(si):
+                c = np.searchsorted(s[si], s).clip(0, len(si) - 1)
+                lejos = np.minimum(np.abs(s - s[si[c]]), np.abs(s - s[si[(c - 1).clip(0)]]))
+            t = np.clip(1 - lejos / VUELVE, 0, 1)[:, None]          # en el empalme, la planta de la vía en 3D; lejos, la del dato
+            p = red.orig[idx] + (red.xy[idx] - red.orig[idx]) * t * t * (3 - 2 * t)
             cruce = np.array([g.get(nodo.get(int(v)), 0) >= 3 for v in idx])
             k = 0
             while k < len(tramos):

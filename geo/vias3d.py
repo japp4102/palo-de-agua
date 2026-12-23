@@ -314,7 +314,7 @@ class Red:
                 if veces[idx[k]] == 1:
                     ant.append(idx[k - 1]); v_.append(idx[k]); sig.append(idx[k + 1])
         ant, v_, sig = map(np.array, (ant, v_, sig))
-        orig = self.xy.copy()
+        orig = self.orig = self.xy.copy()                # sin redondear: la usa calles_pintadas.py lejos del empalme
         for _ in range(60):
             p = self.xy
             nuevo = p[v_] * .5 + (p[ant] + p[sig]) * .25
@@ -640,7 +640,7 @@ def poner_pilas(f, ocupado):
     return mayor
 
 
-HASTA_CRUCE, HUECO_CORTO = 300.0, 150.0              # m: lo más que se alarga una punta y el hueco de calle pintada que no vale la pena
+HASTA_CRUCE, HUECO_CORTO = 1500.0, 400.0            # m: lo más que se alarga una punta y el hueco de calle pintada que no vale la pena
 
 
 def sobra_en_ciudad(f, construido, cruce):
