@@ -14,6 +14,9 @@ import { EXAGERACION, RELIEVE, aLat, aLon } from './geo.js';
 import { pedir as traer } from './pedir.js';
 import { visor } from './relieve.js';
 import { PROGRAMAS, TROZOS } from './sombreadores.js';
+import { repartir } from './suelo.js';
+
+export { repartir };
 
 const U = { zona: 15, lejos: 16 };
 const M = EXAGERACION / 1000; // un metro de altura del terreno, en unidades de la escena (también exagera el peralte)
@@ -128,26 +131,6 @@ export function leerCuadro(bytes, indice, clave) {
     });
   }
   return tiras;
-}
-
-/** Reparte puntos intermedios cada `paso` km y les pone rumbo, distancia recorrida y bandera del tramo. */
-export function repartir(tira, paso) {
-  const p = []; let s = 0;
-  for (let i = 0; i + 1 < tira.length; i += 1) {
-    const a = tira[i]; const b = tira[i + 1]; const l = Math.hypot(b.x - a.x, b.z - a.z);
-    const n = Math.max(1, Math.ceil(l / paso));
-    for (let k = i ? 1 : 0; k <= n; k += 1) {
-      const t = k / n; const m = (c) => a[c] + (b[c] - a[c]) * t;
-      // Las banderas valen para el tramo que sale del punto.
-      p.push({ x: m('x'), z: m('z'), y: m('y'), w: m('w'), izq: m('izq'), der: m('der'), f: k === n ? b.f : a.f & ~(k ? PILA : 0), s: s + l * t });
-    }
-    s += l;
-  }
-  p.forEach((q, i) => {
-    const a = p[Math.max(0, i - 1)]; const b = p[Math.min(p.length - 1, i + 1)]; const h = Math.hypot(b.x - a.x, b.z - a.z) || 1;
-    q.nx = -(b.z - a.z) / h; q.nz = (b.x - a.x) / h; // la derecha según el sentido de los puntos
-  });
-  return p;
 }
 
 /**
