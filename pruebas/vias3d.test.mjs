@@ -236,7 +236,7 @@ test('el puente Gilberto Echeverri queda continuo entre sus accesos', () => {
 });
 
 // --- la geometría que arma la escena (docs/escena/vias3d.js) ---
-const { armar, leerCuadro, repartir } = await import('../docs/escena/vias3d.js');
+const { armar, leerCuadro, repartir, suavizar } = await import('../docs/escena/vias3d.js');
 const punto = (x, f = 1) => ({ x, z: 0, y: 2000, w: 7, izq: 0.02, der: -0.02, f });
 const recta = (f = 0) => [punto(0, 1 | f), punto(0.05, f), punto(0.1, f)];
 const Y = 2000 * 1.75 / 1000;
@@ -415,8 +415,9 @@ test('hondonada de montaña: puente bajo con columnas, sin escalón al entrar ni
   assert.ok(v.filter((q) => q[7] === 0).every((q) => Math.abs(q[1] - Y) < metros(0.5)), 'el tablero sigue la rasante');
 });
 
-test('sin puente: hondonada de menos de 3,5 m, terreno plano y túnel', () => {
-  assert.equal(puentes(via(0, 1), relieve(valle(3))).length, 0);
+test('sin puente: hondonada de menos de 7 m, ladera, terreno plano y túnel', () => {
+  assert.equal(puentes(via(0, 1), relieve(valle(6))).length, 0);
+  assert.equal(puentes(via(-0.5, 1.5), relieve((x) => (x < 0 || x > 1 ? 0 : -8 - Math.sin(x * 40)))).length, 0, 'en ladera, con la vía 8 m por encima del suelo, va apoyada');
   assert.equal(puentes(via(0, 1), relieve(() => -6)).length, 0, 'en lo plano va relleno');
   const tunel = via(0, 1, (2 << 5) | 4); assert.deepEqual(tramosDe(tunel, relieve(valle(18))).map((q) => q.modo), [4]);
 });
@@ -440,4 +441,14 @@ test('la malla gruesa saca justo las celdas que se reemplazan, y las devuelve', 
     assert.equal(vivos.size, antes.length / 6 - celdas.length); for (const [i, j] of celdas) assert.ok(!vivos.has(j * ancho + i), `${i},${j}`);
     m.reemplazar([]); assert.deepEqual(indices, antes);
   }
+});
+
+test('curvas: el eje suavizado pasa a menos de 1 m del dato, no mueve las puntas y conserva cota y marcas', () => {
+  const q = (x, z, y, f = 2 << 5) => ({ x, z, y, w: 7, izq: 0, der: 0, f });
+  const dato = [q(0, 0, 100, (2 << 5) | 1), q(0.04, 0, 102), q(0.078, 0.012, 104, (2 << 5) | 8), q(0.112, 0.034, 106)]; const r = suavizar(dato);
+  const giro = (t) => Math.max(...t.slice(1, -1).map((b, i) => { const [a, c] = [t[i], t[i + 2]]; return Math.abs(Math.atan2((b.x - a.x) * (c.z - b.z) - (b.z - a.z) * (c.x - b.x), (b.x - a.x) * (c.x - b.x) + (b.z - a.z) * (c.z - b.z))); }));
+  const lejos = (p) => Math.min(...dato.slice(1).map((b, i) => { const a = dato[i]; const [dx, dz] = [b.x - a.x, b.z - a.z]; const u = Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.z - a.z) * dz) / (dx * dx + dz * dz))); return Math.hypot(p.x - a.x - dx * u, p.z - a.z - dz * u); })) * 1000;
+  assert.ok(r.length > dato.length && giro(r) < giro(dato) * 0.6, `${giro(r)} contra ${giro(dato)}`);
+  assert.ok(r.every((p) => lejos(p) <= 1.001)); assert.deepEqual([r[0].x, r.at(-1).z], [0, 0.034]);
+  assert.ok(r.every((p, i) => !i || p.y >= r[i - 1].y)); assert.equal(r.filter((p) => p.f & 8).length, 1); assert.equal(r.filter((p) => p.f & 1).length, 1);
 });

@@ -148,7 +148,7 @@ export function crearDibujo(g, terreno) {
       const z0 = Math.round((foco[2] + (dz / l) * lado * 0.2 - lado / 2) / paso) * paso;
       const lista = e.vias.en({ x0, z0, lado });
       const riel = e.metro?.corredor;
-      const clave = `${x0.toFixed(3)} ${z0.toFixed(3)} ${lado} ${lista.length} ${riel?.n ?? 0}`;
+      const clave = `${x0.toFixed(3)} ${z0.toFixed(3)} ${lado} ${lista.length} ${riel?.n ?? 0} ${i ? '' : e.vias3d?.activa}`;
       if (v.clave === clave) return;
       Object.assign(v, { clave, x0, z0, lado });
       gl.activeTexture(gl.TEXTURE0 + v.unidad);
@@ -169,7 +169,7 @@ export function crearDibujo(g, terreno) {
         if (trazo.hay) {
           gl.activeTexture(gl.TEXTURE0 + U.linea); gl.bindTexture(gl.TEXTURE_2D, null); gl.bindFramebuffer(gl.FRAMEBUFFER, trazo.d);
           gl.clearDepth(1); gl.depthMask(true); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
-          gl.uniform4f(programa('trazo').uVentana, x0, z0, lado, px);
+          const ut = programa('trazo'); gl.uniform4f(ut.uVentana, x0, z0, lado, px); gl.uniform1f(ut.uTodas, e.vias3d?.activa ? 0 : 1);
           gl.colorMask(true, false, false, false); calles(); // el borde: la unión de todas
           gl.colorMask(false, true, true, true); gl.disable(gl.BLEND); gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LESS); calles();
           gl.colorMask(true, true, true, true); gl.disable(gl.DEPTH_TEST);

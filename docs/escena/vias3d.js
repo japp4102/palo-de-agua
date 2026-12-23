@@ -10,7 +10,7 @@ import { pedir as traer } from './pedir.js';
 import { ENSANCHE } from './calle.js';
 import { visor } from './relieve.js';
 import { PROGRAMAS, TROZOS } from './sombreadores.js';
-import { LADO, afinar, naturalEn, repartir } from './suelo.js';
+import { LADO, afinarPorPartes, deUna, naturalEn, repartir } from './suelo.js';
 
 export { repartir };
 
@@ -82,6 +82,40 @@ PROGRAMAS.v3dAlza = [`uniform vec4 uVen;in vec2 a;in vec4 b;out float d;
 void main(){vec2 q=vec2(${v(RELIEVE.x0)},${v(RELIEVE.z0)})+a*vec2(${v(RELIEVE.ancho)},${v(RELIEVE.alto)});d=b.y;gl_Position=vec4((q-uVen.xy)/uVen.z*2.-1.,0.,1.);}`,
 `in float d;out vec4 o;void main(){float e=clamp(d*2.+.5,0.,.999)*256.;o=vec4(floor(e)/255.,fract(e),1.,1.);}`];
 
+const [DESVIO, FLECHA] = [1, 0.00012]; // m que el eje se puede separar del dato; km que una recta se puede apartar de la curva
+/**
+ * Redondea en planta una tira de pocos puntos, que en las curvas se veía quebrada: cada recta se cambia por una curva que sale y
+ * llega con el rumbo medio de cada vértice, y el vértice se corre un poco hacia adentro. Las puntas no se mueven y nada se aparta
+ * más de DESVIO del dato: en un cruce las dos vías se siguen pisando. La cota y el ancho son los del dato.
+ */
+export function suavizar(tira) {
+  const n = tira.length; if (n < 3) return tira;
+  const h = []; for (let i = 0; i + 1 < n; i += 1) { const [dx, dz] = [tira[i + 1].x - tira[i].x, tira[i + 1].z - tira[i].z]; const l = Math.hypot(dx, dz) || 1e-9; h.push([dx / l, dz / l, l]); }
+  let gira = false;
+  const p = tira.map((q, i) => {
+    if (!i || i === n - 1) return [q.x, q.z];
+    const [a, b] = [h[i - 1], h[i]]; const g = Math.atan2(a[0] * b[1] - a[1] * b[0], a[0] * b[0] + a[1] * b[1]); if (Math.abs(g) > 0.03) gira = true;
+    const c = Math.sign(g) * Math.min(DESVIO * 0.4e-3, (Math.min(a[2], b[2]) * Math.abs(g)) / 24); const [mx, mz] = [a[0] + b[0], a[1] + b[1]]; const m = Math.hypot(mx, mz);
+    return m < 0.5 ? [q.x, q.z] : [q.x - (mz / m) * c, q.z + (mx / m) * c]; // hacia adentro de la curva
+  });
+  if (!gira) return tira;
+  // Rumbo en cada vértice: el de sus dos rectas, con más peso la más corta. Uno muy cerrado es una esquina y se respeta.
+  const d = p.map((q, i) => { const [a, b] = [p[i - 1] ?? q, p[i + 1] ?? q]; const [ux, uz, vx, vz] = [q[0] - a[0], q[1] - a[1], b[0] - q[0], b[1] - q[1]]; return [ux, uz, Math.hypot(ux, uz), vx, vz, Math.hypot(vx, vz)]; });
+  const rumbo = d.map(([ux, uz, u, vx, vz, w]) => { if (!u || !w) return null; const [x, z] = [(ux / u) * w + (vx / w) * u, (uz / u) * w + (vz / w) * u]; const m = Math.hypot(x, z); return (ux * vx + uz * vz) / (u * w) < 0.2 ? null : [x / m, z / m]; });
+  const r = [];
+  for (let i = 0; i + 1 < n; i += 1) {
+    const [a, b] = [tira[i], tira[i + 1]]; const [A, B] = [p[i], p[i + 1]]; const [dx, dz, l] = [d[i][3], d[i][4], d[i][5]]; r.push({ ...a, x: A[0], z: A[1] }); if (!l) continue;
+    const [ex, ez] = [dx / l, dz / l]; const lado = (q) => (q ? Math.max(-1, Math.min(1, (q[1] * ex - q[0] * ez) / Math.max(0.3, q[0] * ex + q[1] * ez))) : 0); const [ta, tb] = [lado(rumbo[i]), lado(rumbo[i + 1])];
+    const alza = (l * Math.max(Math.abs(ta), Math.abs(tb), Math.abs(ta - tb))) / 7; if (alza < FLECHA) continue; const k = Math.min(Math.ceil(l / 0.004), Math.ceil(Math.sqrt(alza / FLECHA))); const cabe = Math.min(1, (DESVIO * 0.95e-3) / alza);
+    for (let j = 1; j < k; j += 1) {
+      const t = j / k; const o = l * cabe * (ta * t * (1 - t) * (1 - t) - tb * t * t * (1 - t)); const en = (c) => a[c] + (b[c] - a[c]) * t;
+      r.push({ sigue: false, x: A[0] + dx * t - ez * o, z: A[1] + dz * t + ex * o, y: en('y'), w: en('w'), izq: en('izq'), der: en('der'), f: a.f & ~(PILA | PRIMERO) });
+    }
+  }
+  r.push(tira[n - 1]);
+  return r;
+}
+
 /** Puntos de un cuadro .bin: tiras de {x, z (escena), y (metros), w, izq, der, f}. */
 export function leerCuadro(bytes, indice, clave) {
   const [fila, col] = clave.split('_').map(Number);
@@ -98,7 +132,7 @@ export function leerCuadro(bytes, indice, clave) {
       y: d.getUint16(o + 4, true) / 16, w: d.getUint8(o + 6) / 4, izq: d.getInt8(o + 7) / 1000, der: d.getInt8(o + 8) / 1000, f,
     });
   }
-  return tiras;
+  return tiras.map(suavizar);
 }
 
 /** Las secciones de una tira: cada `paso` km y además en los `cortes` (km desde el comienzo): puentes y puntas. */
@@ -119,7 +153,8 @@ function seccionesDe(tira, paso, cortes) {
  * franja sin árboles. suelo(x, z): altura del suelo ya afinado; malla(x, z): la de la malla gruesa; natural(x, z): la del terreno
  * sin la vía. tramos(tira): ver tramosDe; dentro(x, z): si ese punto es de esta parcela; libre(x, z, tira): si cabe una columna.
  */
-export function armar(tiras, bocas, { paso, berma, clases = 6, suelo, malla = suelo, natural = suelo, tramos = () => null, sueltas = () => 0, dentro = () => true, libre = () => true }) {
+export const armar = (...a) => deUna(armarPorPartes(...a));
+export function* armarPorPartes(tiras, bocas, { paso, berma, clases = 6, suelo, malla = suelo, natural = suelo, tramos = () => null, sueltas = () => 0, dentro = () => true, libre = () => true }) {
   const partes = { corte: [], resto: [], borra: [], sombra: [], limpia: [] };
   const punto = (arr, q, kind, o = {}) => arr.push(q[0], q[1], q[2], o.g ?? q[1], o.u ?? 0, o.s ?? 0, o.hw ?? 0, kind, o.via ?? 0, o.hondo ?? 0, o.t ?? 0, o.lat?.[0] ?? 0, o.lat?.[1] ?? 0, o.ancha ? 1 : 0, 0);
   // Cuatro esquinas: a y b en una sección, c y d en la siguiente.
@@ -137,7 +172,9 @@ export function armar(tiras, bocas, { paso, berma, clases = 6, suelo, malla = su
     e.forEach((a, k) => { const b = e[(k + 1) % 4]; cara(partes.resto, [a[0], tope, a[1]], [a[0], fondo, a[1]], [b[0], tope, b[1]], [b[0], fondo, b[1]], CONCRETO, o); });
   };
 
+  let turno = 0;
   for (const tira of tiras) {
+    if (++turno % 4 === 0) yield;
     const lista = tramos(tira); let r = 0;
     // Una punta que sigue como calle pintada: en la intersección no van líneas ni berma.
     const libres = []; const cortes = lista?.slice(1).map((t) => t.s0) ?? []; const suelta = sueltas(tira);
@@ -257,6 +294,7 @@ export function crearVias3d(g, base, cancelar, terreno) {
   let ventana = [0, 0, 1, 0];
   let clave = '';
   let vez = 0;
+  let tarea = null; // la parcela que se está armando
   let dibujables = []; // las parcelas de la ventana que se ve; `afinadas`, las que además mueven el suelo
   let afinadas = [];
   let rotulos = [];
@@ -354,15 +392,15 @@ export function crearVias3d(g, base, cancelar, terreno) {
     return lista;
   }
   const alDia = (p, paso) => p.hecha && p.salto === terreno.salto && p.mapa === terreno.mapa && p.paso === paso;
-  function armarParcela(p, datos, paso) {
-    soltar(p);
+  function* armarParcela(p, datos, paso) {
     const { mapa, salto } = terreno; const [lx, lz] = lados(); const [x0, z0] = [RELIEVE.x0 + p.ci * lx, RELIEVE.z0 + p.cj * lz];
     const dentro = (x, z) => x >= x0 && x < x0 + lx && z >= z0 && z < z0 + lz;
     const tiras = datos.flatMap((q) => q.tiras); const bocas = datos.flatMap((q) => q.bocas).filter(([x, z]) => dentro(x, z));
-    const f = afinar(mapa, salto, p.ci, p.cj, tiras, indice.berma);
+    const f = yield* afinarPorPartes(mapa, salto, p.ci, p.cj, tiras, indice.berma);
+    const b = f && (yield* armarPorPartes(tiras, bocas, { paso, berma: indice.berma, suelo: f.en, malla: (x, z) => terreno.enMalla(x, z), natural: (x, z) => naturalEn(mapa, x, z), tramos: f.tramos, sueltas: f.sueltas, dentro, libre }));
+    soltar(p);
     Object.assign(p, { hecha: true, salto, mapa, paso, centro: [x0 + lx / 2, 3, z0 + lz / 2], radio: Math.hypot(lx, lz) / 2 + 2.6 });
     if (!f) return;
-    const b = armar(tiras, bocas, { paso, berma: indice.berma, suelo: f.en, malla: (x, z) => terreno.enMalla(x, z), natural: (x, z) => naturalEn(mapa, x, z), tramos: f.tramos, sueltas: f.sueltas, dentro, libre });
     if (f.indices.length) {
       const [vb, ib] = [g.buffer(f.vertices), g.buffer(f.indices, gl.ELEMENT_ARRAY_BUFFER)];
       p.suelo = { v: g.malla([[0, vb, 2, gl.FLOAT, false, 28, 0], [1, vb, 4, gl.FLOAT, false, 28, 8], [2, vb, 1, gl.FLOAT, false, 28, 24]], ib), b: [vb, ib], n: f.indices.length };
@@ -381,6 +419,8 @@ export function crearVias3d(g, base, cancelar, terreno) {
 
   return {
     get pendientes() { return pidiendo; },
+    /** Si ya hay vías en 3D a la vista: mientras no, la calle pintada lleva sus líneas. */
+    get activa() { return ventana[3] === 1; },
     get triangulos() { return dibujables.reduce((s, m) => s + (m.malla?.visibles ?? 0) / 3, 0); },
     /** Las parcelas que reemplazan celdas de la malla del relieve. La lista solo cambia cuando cambia lo que se ve. */
     get afinadas() { return afinadas; },
@@ -416,13 +456,18 @@ export function crearVias3d(g, base, cancelar, terreno) {
       toca.sort((a, b) => a.d - b.d);
       vez += 1;
       const paso = liviana ? 0.032 : e.nivel.malla > 1 ? 0.024 : 0.018;
-      // Una parcela por vuelta, la más cercana primero, para no trancar la imagen. Se arma cuando llegaron todos sus cuadros.
+      // Una parcela a la vez y por partes, la más cercana primero, para no trancar la imagen. Empieza cuando llegaron sus cuadros.
       let armo = false;
       for (const p of toca) {
         p.uso = vez; if (alDia(p, paso)) continue;
         this.faltaArmar = true; const datos = cuadrosDe(p.ci, p.cj);
         for (const q of datos) if (q.estado === 'pendiente' && pidiendo < 5) pedirCuadro(q.clave, q);
-        if (!armo && datos.every((q) => q.estado === 'listo')) { armarParcela(p, datos, paso); armo = true; }
+        if (armo || !datos.every((q) => q.estado === 'listo')) continue;
+        armo = true;
+        if (!(tarea?.p === p && tarea.salto === terreno.salto && tarea.mapa === terreno.mapa && tarea.paso === paso)) tarea = { p, salto: terreno.salto, mapa: terreno.mapa, paso, partes: armarParcela(p, datos, paso) };
+        // Con una ventana ya a la vista se trabaja poco por cuadro; si todavía no hay ninguna, más, para que aparezca pronto.
+        const hasta = performance.now() + (ventana[3] === 1 ? 6 : 20);
+        do if (tarea.partes.next().done) { tarea = null; break; } while (performance.now() < hasta);
       }
       // La ventana solo pasa al sitio nuevo cuando todo su suelo está listo: mientras tanto sigue la anterior, y así nunca hay un
       // borde entre una parcela afinada y otra que falta.

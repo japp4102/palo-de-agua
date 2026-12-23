@@ -61,7 +61,8 @@ vec3 viaLuz(vec3 b,vec2 p,float ds,float so,float peso){
 const FILO = `int i=int(g.y+.5);clase=float(i&7);marca=i;float hw=g.x,bm=clase<.5?1.8:clase<1.5?1.:.7,riel=step(6.5,clase);
   float fuera=hw*${(1 + ENSANCHE).toFixed(2)}+bm,k=riel>.5?1.:fuera/(hw+bm),r=riel>.5?9.:hw*k;`;
 /** Vértices de un tramo pintado en su ventana. q: metros a lo largo y de lado; m: media calzada dibujada, largo, medida, ensanche. */
-const TRAMO = (margen, sirve) => `in vec2 a;in vec4 b;in vec3 g;uniform vec4 uVentana;out vec2 q;flat out vec4 m;flat out float clase,raya0;flat out int marca;
+const TRAMO = (margen, sirve) => `in vec2 a;in vec4 b;in vec3 g;uniform vec4 uVentana;uniform float uTodas; // 1: también las que van en 3D
+out vec2 q;flat out vec4 m;flat out float clase,raya0;flat out int marca;
 void main(){
   ${FILO}
   float px=uVentana.z/uVentana.w*1000.,largo=max(length(b.zw-b.xy)*1000.,1e-3);vec2 e=(b.zw-b.xy)*1000./largo,s=vec2(-e.y,e.x);
@@ -80,7 +81,7 @@ void main(){
  * desde el borde de la calzada, de la unión de todas las calles. Verde: distancia al eje con signo. Azul: media calzada medida.
  * Alfa: 0 sin líneas al centro, 1/3 trazo de un sentido, 2/3 y 1 doble sentido sin y con trazo. Donde se cruzan dos manda la mayor.
  */
-export const P_TRAZO = [TRAMO('3.', '(i&16)==0'), `${ENTRA}
+export const P_TRAZO = [TRAMO('3.', '(i&16)==0||uTodas>.5'), `${ENTRA}
 void main(){
   float px=uVentana.z/uVentana.w*1000.,d=length(vec2(q.x-clamp(q.x,0.,m.y),q.y)),r=m.x;
   if(clase>6.5){o=vec4((min(-.6,9.-d)+6.)/16.,.5,0.,0.);gl_FragDepth=.995;return;}
