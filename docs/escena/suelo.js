@@ -157,7 +157,7 @@ function piezasDe(tira, mapa, berma, sueltas) {
 }
 
 /** Las puntas de `tiras` dentro de la caja (km de la escena) que no tocan ninguna otra vía: Map de tira a 1, 2 o 3. */
-function puntasSueltas(tiras, [x0, z0, x1, z1]) {
+function* puntasSueltas(tiras, [x0, z0, x1, z1]) {
   const cajas = tiras.map((t) => { const c = [Infinity, Infinity, -Infinity, -Infinity]; for (const q of t) { c[0] = Math.min(c[0], q.x); c[1] = Math.min(c[1], q.z); c[2] = Math.max(c[2], q.x); c[3] = Math.max(c[3], q.z); } return c; });
   const toca = (e, tira) => tiras.some((t, k) => {
     const c = cajas[k]; if (t === tira || e.x < c[0] - 0.003 || e.x > c[2] + 0.003 || e.z < c[1] - 0.003 || e.z > c[3] + 0.003) return false;
@@ -167,7 +167,9 @@ function puntasSueltas(tiras, [x0, z0, x1, z1]) {
     }
     return false;
   });
-  return new Map(tiras.map((t) => [t, [t[0], t.at(-1)].reduce((s, e, i) => s + (e.x > x0 && e.x < x1 && e.z > z0 && e.z < z1 && !toca(e, t) ? i + 1 : 0), 0)]));
+  const sueltas = new Map(); let k = 0;
+  for (const t of tiras) { sueltas.set(t, [t[0], t.at(-1)].reduce((s, e, i) => s + (e.x > x0 && e.x < x1 && e.z > z0 && e.z < z1 && !toca(e, t) ? i + 1 : 0), 0)); if (++k % 24 === 0) yield; }
+  return sueltas;
 }
 
 /**
@@ -192,8 +194,10 @@ export function* afinarPorPartes(mapa, salto, ci, cj, tiras, berma) {
 
   const toca = []; const puntas = new Map();
   const llave = (q) => `${Math.round(q.x)},${Math.round(q.z)}`;
-  const sueltas = puntasSueltas(tiras, [RELIEVE.x0 + caja[0] / 1000 - 0.15, RELIEVE.z0 + caja[1] / 1000 - 0.15, RELIEVE.x0 + caja[2] / 1000 + 0.15, RELIEVE.z0 + caja[3] / 1000 + 0.15]);
+  const sueltas = yield* puntasSueltas(tiras, [RELIEVE.x0 + caja[0] / 1000 - 0.15, RELIEVE.z0 + caja[1] / 1000 - 0.15, RELIEVE.x0 + caja[2] / 1000 + 0.15, RELIEVE.z0 + caja[3] / 1000 + 0.15]);
+  let turno = 0;
   for (const tira of tiras) {
+    if (++turno % 8 === 0) yield;
     const piezas = piezasDe(tira, mapa, berma, sueltas.get(tira)); if (!piezas.length) continue;
     for (const [q, p] of [[piezas[0].A, piezas[0]], [piezas.at(-1).B, piezas.at(-1)]]) for (let i = -1; i <= 1; i += 1) for (let j = -1; j <= 1; j += 1) {
       const l = llave({ x: q.x + i, z: q.z + j }); if (!puntas.has(l)) puntas.set(l, []); puntas.get(l).push(p);
@@ -209,9 +213,8 @@ export function* afinarPorPartes(mapa, salto, ci, cj, tiras, berma) {
   const haySigue = (p, q, otro) => otro ?? (puntas.get(llave(q)) ?? []).find((o) => o !== p) ?? null;
 
   const puntas2 = [];
-  let turno = 0;
   for (const [p, r] of toca) {
-    if (++turno % 24 === 0) yield;
+    if (++turno % 12 === 0) yield;
     const { A, B, ux, uz, largo } = p; const puente = p.modo === PUENTE; const cerca = !puente && p.sueltas && ((p.sueltas & 1 && p.s0 < LLEGA) || (p.sueltas & 2 && p.L - p.s0 - largo / 1000 < LLEGA));
     const bajoDe = (a) => (puente ? BAJO_PUENTE : cerca ? bajoEn(p.s0 + a / 1000, p.L, p.sueltas) : BAJO); const [bajoA, bajoB] = [bajoDe(0), bajoDe(largo)];
     const [vA, vB] = [haySigue(p, A, p.antes), haySigue(p, B, p.sigue)];
@@ -241,6 +244,7 @@ export function* afinarPorPartes(mapa, salto, ci, cj, tiras, berma) {
     }
   }
   // Las puntas, después: solo mandan donde no hay otra vía más cerca de lado (la que sigue en otra tira).
+  yield;
   for (let q = 0; q < puntas2.length; q += 8) {
     const [o, d, y, w, boca, lat, puente, rampa] = [0, 1, 2, 3, 4, 5, 6, 7].map((c) => puntas2[q + c]);
     if (boca >= 0) { // tierra adentro el corte se cierra enseguida: detrás del portal sigue la ladera
@@ -257,7 +261,7 @@ export function* afinarPorPartes(mapa, salto, ci, cj, tiras, berma) {
   const natural = new Float64Array(n); const suelo = new Float64Array(n); const peso = new Float32Array(n); // antes del repaso
   const [ux1, uz1] = [Math.floor((ancho - 1) / s) * s, Math.floor((alto - 1) / s) * s]; // hasta donde hay celdas completas
   yield;
-  for (let j = 0; j < nz; j += 1) { if (j % 32 === 31) yield; for (let i = 0; i < nx; i += 1) {
+  for (let j = 0; j < nz; j += 1) { if (j % 16 === 15) yield; for (let i = 0; i < nx; i += 1) {
     const o = j * nx + i; const fx = ax + i / k; const fz = az + j / k; const g = enTriangulo(mapa, s, fx, fz); malla[o] = g; suelo[o] = g;
     const orilla = Math.max(0, Math.min(1, ux1 - fx, uz1 - fz)); if (eje[o] === Infinity || !orilla) continue;
     let base = g;
@@ -268,7 +272,7 @@ export function* afinarPorPartes(mapa, salto, ci, cj, tiras, berma) {
   // Repaso: se mira la calzada cada 4 m. Donde un triángulo fino todavía asoma (dos vías pegadas, una boca), sus tres puntos
   // bajan lo que sobra. Cada punto baja lo más que le pidan, sin importar el orden: las parcelas vecinas dan lo mismo.
   const baja2 = new Float32Array(n);
-  for (const tira of new Set(toca.map(([p]) => p.tira))) { if (++turno % 6 === 0) yield; const finas = repartir(tira, 0.004); const suelta = sueltas.get(tira); for (const q of finas) {
+  for (const tira of new Set(toca.map(([p]) => p.tira))) { if (++turno % 3 === 0) yield; const finas = repartir(tira, 0.004); const suelta = sueltas.get(tira); for (const q of finas) {
     if (q.f & TUNEL) continue;
     const [X, Z] = [(q.x - RELIEVE.x0) * 1000, (q.z - RELIEVE.z0) * 1000]; if (X < caja[0] - 20 || X > caja[2] + 20 || Z < caja[1] - 20 || Z > caja[3] + 20) continue;
     const clase = Math.min(5, q.f >> 5); const w = (q.w / 2) * (1 + ENSANCHE) + Math.max(0.7, berma[clase] ?? 0);
@@ -289,12 +293,12 @@ export function* afinarPorPartes(mapa, salto, ci, cj, tiras, berma) {
   const ejeCeldas = (a, b, tope) => { const v = []; for (let i = Math.floor(a / s) * s; i < b; i += s) v.push([i, Math.min(i + s, tope)]); return v; };
   const xs = ejeCeldas(ax, bx, ancho - 1); const zs = ejeCeldas(az, bz, alto - 1);
   const fina = new Set(); const id = (i, j) => j * 4096 + i;
-  yield;
-  for (const [z0, z1] of zs) for (const [x0, x1] of xs) {
+  for (const [z0, z1] of zs) { yield; for (const [x0, x1] of xs) {
     let si = false;
     for (let j = (z0 - az) * k; j <= (z1 - az) * k && !si; j += 1) for (let i = (x0 - ax) * k, o = j * nx + i; i <= (x1 - ax) * k; i += 1, o += 1) if (mueve[o] !== 0) { si = true; break; }
     if (si) fina.add(id(x0, z0));
-  }
+  } }
+  yield;
   const lugar = new Int32Array(n).fill(-1); const vertices = []; const indices = []; const celdas = [];
   const v = (i, j) => {
     const o = j * nx + i; if (lugar[o] >= 0) return lugar[o];
@@ -308,6 +312,7 @@ export function* afinarPorPartes(mapa, salto, ci, cj, tiras, berma) {
   const linea = ([i0, j0], [i1, j1], partida) => { const m = partida ? Math.max(Math.abs(i1 - i0), Math.abs(j1 - j0)) : 1; return Array.from({ length: m + 1 }, (_, q) => v(i0 + ((i1 - i0) * q) / m, j0 + ((j1 - j0) * q) / m)); };
   for (const [z0, z1] of zs) { yield; for (const [x0, x1] of xs) {
     if (x0 < px0 || x0 >= px1 || z0 < pz0 || z0 >= pz1) continue;
+    if (++turno % 4 === 0) yield;
     const [i0, i1, j0, j1] = [(x0 - ax) * k, (x1 - ax) * k, (z0 - az) * k, (z1 - az) * k];
     if (fina.has(id(x0, z0))) {
       for (let j = j0; j < j1; j += 1) for (let i = i0; i < i1; i += 1) { const [a, b, c, d] = [v(i, j), v(i + 1, j), v(i, j + 1), v(i + 1, j + 1)]; indices.push(a, c, b, b, c, d); }
