@@ -249,7 +249,7 @@ export function* armarPorPartes(tiras, bocas, { paso, berma, clases = 6, suelo, 
       const puente = modo === PUENTE;
       const de = (S, L, q, extra = {}) => ({ g: gm(q), s: S.q.s, hw: S.hw, via: S.via, hondo: S.clase, t: 0, lat: [S.q.nx * L, S.q.nz * L], ...extra });
       for (const [a, b] of [[A.lados[0], B.lados[0]], [A.lados[1], B.lados[1]]]) {
-        const l = a.lado; const [ca, cb] = [A.centro, B.centro]; const junto = !puente && a.ras && b.ras ? JUNTO : 0; const via = A.via + junto + (A.libre && B.libre ? CRUCE : 0);
+        const l = a.lado; const [ca, cb] = [A.centro, B.centro]; const punta = A.libre && B.libre; const junto = !puente && (punta || (a.ras && b.ras)) ? JUNTO : 0; const via = A.via + junto + (punta ? CRUCE : 0); // la punta siempre empalma con la calle pintada
         cara(partes.corte, ca, a.orilla, cb, b.orilla, CALZADA, de(A, l, ca, { via }), de(A, l, a.orilla, { via, u: l * (A.hw + A.bm), ancha: true, t: a.dentro ? 1 : 0 }), de(B, l, cb, { via }), de(B, l, b.orilla, { via, u: l * (B.hw + B.bm), ancha: true, t: b.dentro ? 1 : 0 }));
         if (a.dentro && b.dentro) continue; // ese lado es asfalto de la otra vía
         const [ea, eb] = [de(A, l, a.orilla, { via, ancha: true, t: 0.05 }), de(B, l, b.orilla, { via, ancha: true, t: 0.05 })];
