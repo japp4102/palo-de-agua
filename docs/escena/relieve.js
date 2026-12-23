@@ -1,6 +1,7 @@
 // Relieve y calles: carga, consulta de altura, malla por bloques y los cálculos que se guardan en texturas.
 import { EXAGERACION, RELIEVE, aX, aZ, limitar, aLat, aLon } from './geo.js';
 import { pedir } from './pedir.js';
+import { aMedia, enTriangulo } from './suelo.js';
 
 const BLOQUES = 8;
 
@@ -18,7 +19,7 @@ export function alturasDe(imagen) {
   k.drawImage(imagen, 0, 0);
   const d = k.getImageData(0, 0, ancho, alto).data;
   const datos = new Float32Array(ancho * alto);
-  for (let i = 0; i < datos.length; i += 1) datos[i] = ((d[i * 4] * 256 + d[i * 4 + 1]) / 16000) * EXAGERACION;
+  for (let i = 0; i < datos.length; i += 1) datos[i] = aMedia(((d[i * 4] * 256 + d[i * 4 + 1]) / 16000) * EXAGERACION); // lo que de verdad guarda la tarjeta
   c.width = 0;
   return { ancho, alto, datos };
 }
@@ -33,13 +34,8 @@ export function crearTerreno() {
     /** Altura del suelo tal como se dibuja: el triángulo de la malla, que en calidad baja pasa por encima o por debajo del relieve fino. */
     enMalla(x, z) {
       if (!mapa) return 2.7;
-      const { ancho, alto, datos } = mapa; const s = this.salto;
-      const fx = limitar((x - RELIEVE.x0) / RELIEVE.ancho, 0, 1) * (ancho - 1); const fz = limitar((z - RELIEVE.z0) / RELIEVE.alto, 0, 1) * (alto - 1);
-      const i = Math.min(Math.floor(fx / s) * s, ancho - 2); const j = Math.min(Math.floor(fz / s) * s, alto - 2);
-      const i1 = Math.min(i + s, ancho - 1); const j1 = Math.min(j + s, alto - 1);
-      const u = (fx - i) / (i1 - i); const v = (fz - j) / (j1 - j);
-      const [a, b, c, d] = [datos[j * ancho + i], datos[j * ancho + i1], datos[j1 * ancho + i], datos[j1 * ancho + i1]];
-      return u + v <= 1 ? a + u * (b - a) + v * (c - a) : d + (1 - u) * (c - d) + (1 - v) * (b - d);
+      const { ancho, alto } = mapa;
+      return enTriangulo(mapa, this.salto, limitar((x - RELIEVE.x0) / RELIEVE.ancho, 0, 1) * (ancho - 1), limitar((z - RELIEVE.z0) / RELIEVE.alto, 0, 1) * (alto - 1));
     },
     enXZ(x, z) { return this.altura(aLat(z), aLon(x)); },
     altura(lat, lon) {
@@ -78,7 +74,7 @@ export function mallaRelieve(g, mapa, salto) {
         indices[n++] = o + 1; indices[n++] = o + xs.length; indices[n++] = o + xs.length + 1;
       }
       bloques.push({
-        inicio, cuenta: n - inicio,
+        i0, i1, j0, j1, inicio, cuenta: n - inicio,
         centro: [RELIEVE.x0 + ((bx + 0.5) / BLOQUES) * RELIEVE.ancho, 3, RELIEVE.z0 + ((bz + 0.5) / BLOQUES) * RELIEVE.alto],
         radio: Math.hypot(RELIEVE.ancho, RELIEVE.alto) / BLOQUES / 2 + 2.6,
       });
@@ -87,7 +83,21 @@ export function mallaRelieve(g, mapa, salto) {
   const b = g.buffer(puntos);
   const e = g.buffer(indices, g.gl.ELEMENT_ARRAY_BUFFER);
   const v = g.malla([[0, b, 2]], e);
-  return { v, bloques, soltar: () => { g.soltar('VertexArray', v); g.soltar('Buffer', b); g.soltar('Buffer', e); } };
+  let quitadas = new Map();
+  /** Saca de la malla las celdas que reemplaza el suelo afinado (sus triángulos quedan en un punto) y devuelve las que ya no. */
+  function reemplazar(parcelas) {
+    const nuevas = new Map();
+    for (const p of parcelas) for (const [i, j] of p.celdas) nuevas.set(j * xs.length + i, [i, j]);
+    const cambia = [...[...quitadas].filter(([k]) => !nuevas.has(k)).map(([, c]) => [c, true]), ...[...nuevas].filter(([k]) => !quitadas.has(k)).map(([, c]) => [c, false])];
+    if (cambia.length) { g.gl.bindVertexArray(null); g.gl.bindBuffer(g.gl.ELEMENT_ARRAY_BUFFER, e); }
+    for (const [[i, j], vuelve] of cambia) {
+      const b = bloques.find((q) => i >= q.i0 && i < q.i1 && j >= q.j0 && j < q.j1); const o = j * xs.length + i;
+      g.gl.bufferSubData(g.gl.ELEMENT_ARRAY_BUFFER, (b.inicio + ((j - b.j0) * (b.i1 - b.i0) + i - b.i0) * 6) * 4, new Uint32Array(vuelve ? [o, o + xs.length, o + 1, o + 1, o + xs.length, o + xs.length + 1] : 6));
+    }
+    if (cambia.length) g.gl.bindBuffer(g.gl.ELEMENT_ARRAY_BUFFER, null);
+    quitadas = nuevas;
+  }
+  return { v, bloques, reemplazar, soltar: () => { g.soltar('VertexArray', v); g.soltar('Buffer', b); g.soltar('Buffer', e); } };
 }
 
 /** Planos de la cámara para descartar lo que queda fuera. */

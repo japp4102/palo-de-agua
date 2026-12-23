@@ -279,6 +279,7 @@ export function crearDibujo(g, terreno) {
       const conVias = e.vias && e.dist < 26;
       if (conVias) pintarVias(e);
       e.vias3d?.preparar(e);
+      if (malla && e.vias3d) { const finas = e.vias3d.afinadas; if (malla.finas !== finas) { malla.finas = finas; malla.reemplazar(finas); } }
 
       const conNubes = e.capas.nubes && e.hayNubes && e.velo > 0.01;
       if (conNubes) {
@@ -313,7 +314,6 @@ export function crearDibujo(g, terreno) {
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
       triangulos += 2;
       if (!malla) return;
-      e.vias3d?.red(e, programa); // tierra bajo los huecos del suelo: antes del relieve
 
       gl.enable(gl.DEPTH_TEST);
       gl.depthFunc(gl.LEQUAL);
@@ -344,12 +344,20 @@ export function crearDibujo(g, terreno) {
       const suelo = programa('relieve', e);
       gl.uniform3f(suelo.uVerde, grados & 1, grados & 2 ? 1 : 0, Math.max(0.001, n.arboles.alcance * (bosque?.lleno ?? 0)));
       ventanas?.forEach((v, i) => gl.uniform4f(suelo[i ? 'uAmplia' : 'uFina'], v.x0 ?? 0, v.z0 ?? 0, v.lado || 1, conVias && v.clave ? 1 : 0));
+      // La malla gruesa no trae estos dos datos: altura de la textura (-1) y nada movido.
+      gl.vertexAttrib4f(1, -1, 0, 0, 0); gl.vertexAttrib4f(2, 0, 0, 0, 0);
       gl.bindVertexArray(malla.v);
       const ve = visor(vista.M);
       for (const b of malla.bloques) {
         if (!ve(b.centro, b.radio)) continue;
         gl.drawElements(gl.TRIANGLES, b.cuenta, gl.UNSIGNED_INT, b.inicio * 4);
         triangulos += b.cuenta / 3;
+      }
+      for (const f of malla.finas ?? []) {
+        if (!ve(f.centro, f.radio)) continue;
+        gl.bindVertexArray(f.suelo.v);
+        gl.drawElements(gl.TRIANGLES, f.suelo.n, gl.UNSIGNED_INT, 0);
+        triangulos += f.suelo.n / 3;
       }
 
       e.rio?.dibujar(e, programa); // antes de las vías 3D: los puentes van encima

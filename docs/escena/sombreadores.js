@@ -2,7 +2,7 @@
 import { ORILLA, RELIEVE } from './geo.js';
 import { REGION } from './campo.js';
 import { CAJA_VALLE } from './siembra.js';
-import { V3D_ARBOL, V3D_SUELO } from './vias3d-glsl.js';
+import { V3D_ARBOL, V3D_SUELO, V3D_VERTICE } from './vias3d-glsl.js';
 
 const f = (v) => v.toFixed(4);
 export const NUBE = Object.freeze({ base: 7.4, alto: 3.4 }); // altura ilustrativa: el satélite no la mide aquí
@@ -58,7 +58,7 @@ void main(){
   float h=b.w,c=cos(g.x),s=sin(g.x);vec3 r=vec3(a.x*g.y,a.y,a.z*g.y)*h;
   // Viento: la copa se mece despacio y el pie no se mueve. Con movimiento reducido uT no avanza.
   float m=(sin(uT*.9+b.x*37.+b.z*23.)+.5*sin(uT*1.7+b.x*91.))*h*.014*a.y*a.y*(uEspecie>2.5&&uEspecie<3.5?1.8:1.);
-  r.xz=mat2(c,-s,s,c)*r.xz;p=b.xyz+r+vec3(m,0.,m*.6);
+  r.xz=mat2(c,-s,s,c)*r.xz;p=b.xyz+r+vec3(m,v3dAlza(b.xz),m*.6);
   n=vec3(c*nm.x+s*nm.z,nm.y,-s*nm.x+c*nm.z);q=r*1000.+g.w*70.;hoja=nm.w;k=vec3(floor(g.z),fract(g.z),g.w);
   gl_Position=v3dTapa(b.xz)?vec4(2.,2.,2.,1.):uV*vec4(p,1.);}`;
 // Paletas: ciudad, monte, guayacán amarillo, guayacán rosado y yarumo blanco.
@@ -127,12 +127,13 @@ void main(){
   // Clase 3: el balasto del tren. Quita el agua de debajo, sin calzada.
   if(m.z>2.5)o=vec4(anden,0.,0.,0.);}`],
 
-  relieve: [`in vec2 a;out vec3 p;void main(){vec2 q=vec2(${f(RELIEVE.x0)},${f(RELIEVE.z0)})+a*vec2(${f(RELIEVE.ancho)},${f(RELIEVE.alto)});p=vec3(q.x,altura(q),q.y);gl_Position=uV*vec4(p,1.);}`,
+  relieve: [`${V3D_VERTICE}out vec3 p;out vec3 sube;void main(){vec2 q=vec2(${f(RELIEVE.x0)},${f(RELIEVE.z0)})+a*vec2(${f(RELIEVE.ancho)},${f(RELIEVE.alto)});float k=uV3d.w>.5?v3dBorde((q-uV3d.xy)/uV3d.z):0.;sube=vec3(b.zw,g)*k;p=vec3(q.x,(b.x<0.?altura(q):b.x)+b.y*k,q.y);gl_Position=uV*vec4(p,1.);}`,
     `${COLOR}${PINTA_LLUVIA}
-in vec3 p;out vec4 o;uniform sampler2D tFina,tAmplia,tVerde,tValle,tDosel;uniform vec4 uFina,uAmplia;uniform vec3 uVerde;uniform sampler2DArray tFotos;uniform float uFotos;
+in vec3 p;in vec3 sube;out vec4 o;uniform sampler2D tFina,tAmplia,tVerde,tValle,tDosel;uniform vec4 uFina,uAmplia;uniform vec3 uVerde;uniform sampler2DArray tFotos;uniform float uFotos;
 ${V3D_SUELO}
-void main(){if(v3dHueco(p.xz))discard;
+void main(){
   vec2 t=uvR(p.xz);vec4 g=texture(tFormas,t);vec3 n;n.xz=g.xy*2.-1.;n.y=sqrt(max(.02,1.-dot(n.xz,n.xz)));
+  n=normalize(vec3(n.xz-sube.xy*n.y,n.y)); // donde el suelo se afinó, se inclina lo que se movió
   vec3 v=p-uOjo;float ds=length(v),z=p.y/1.75,cerca=1.-smoothstep(4.,16.,ds);
   float grano=F(p.xz*7.),mancha=F(p.xz*1.3+3.);
   // Sombra de las montañas (precalculada) y de las nubes que sí están en el campo.
@@ -169,6 +170,12 @@ void main(){if(v3dHueco(p.xz))discard;
     hoja*=mix(vec3(1.),vec3(.78,.90,1.12),smoothstep(1.9,2.7,z)); // el monte alto es más oscuro y frío
     hoja=mix(hoja,vec3(.080,.135,.052),junto*.6);
     b=mix(b,hoja,hay);l=mix(l,lc,hay);
+  }
+  // Corte y relleno de las vías: tierra con vetas de roca en lo empinado, pasto en lo demás.
+  if(abs(sube.z)>.3){
+    float roca=smoothstep(.40,.68,N(vec2(p.x+p.z,p.y*3.)*55.)),tajo=smoothstep(1.5,4.5,-sube.z+(mancha-.5)*2.)*smoothstep(.10,.30,1.-n.y),lleno=smoothstep(.4,1.8,sube.z);
+    b=mix(b,mix(vec3(.150,.245,.095),vec3(.265,.335,.140),mancha)*(.72+.56*grano),lleno*.75);
+    b=mix(b,mix(vec3(.47,.33,.20),vec3(.44,.41,.37),roca)*(.78+.5*grano),tajo*.85);l=mix(l,lisa,max(tajo,lleno));
   }
   // Calles de cerca: la ventana amplia y, encima, la fina. Donde hay detalle, la imagen general se apaga.
   vec2 ta=(p.xz-uAmplia.xy)/uAmplia.z,tf=(p.xz-uFina.xy)/uFina.z;
@@ -213,12 +220,12 @@ void main(){if(v3dHueco(p.xz))discard;
 void main(){
   vec2 m=vec2(${f(RELIEVE.x0)},${f(RELIEVE.z0)})+b.xy*vec2(${f(RELIEVE.ancho)},${f(RELIEVE.alto)}),d=b.zw*6.5535;
   float an=g.x*3.14159265,h=g.y*.255*1.30*uAlza;vec2 e=vec2(cos(an),sin(an)),j=vec2(-e.y,e.x),q=a.xz*d;
-  float piso=altura(m);
+  float piso=altura(m)+v3dAlza(m);
   s=fract(sin(dot(b.xy,vec2(1291.,7823.)))*4375.);alto=g.y*255.;
   // Teja a dos aguas en casas bajas y angostas; lo demás, cubierta plana. El tipo de techo no es un dato.
   float cumbre=s<.46&&alto<11.5&&d.y<.016?d.y*.5*.42*1.3*uAlza:0.;
   p=vec3(m.x+e.x*q.x+j.x*q.y,piso-.03+min(a.y,1.)*(h+.03)+max(a.y-1.,0.)*cumbre,m.y+e.y*q.x+j.y*q.y);
-  if(uSombra>.5){float y=max(p.y-piso,0.);vec2 cae=-uLuz.xz/max(uLuz.y,.16)*y;p.xz+=cae;p.y=altura(p.xz)+.006;}
+  if(uSombra>.5){float y=max(p.y-piso,0.);vec2 cae=-uLuz.xz/max(uLuz.y,.16)*y;p.xz+=cae;p.y=altura(p.xz)+v3dAlza(p.xz)+.006;}
   int k=gl_VertexID/6;float cae2=cumbre/max(d.y*.5,1e-4);vec3 l=k==0?normalize(vec3(0,1,-cae2)):k==1?normalize(vec3(0,1,cae2)):gl_VertexID<15?vec3(1,0,0):gl_VertexID<18?vec3(-1,0,0):k==3?vec3(1,0,0):k==4?vec3(-1,0,0):k==5?vec3(0,0,1):vec3(0,0,-1);
   n=vec3(e.x*l.x+j.x*l.z,l.y,e.y*l.x+j.y*l.z);w=vec2(k<5?q.y:q.x,(min(a.y,1.)*g.y*.255+max(a.y-1.,0.)*cumbre/1.3))*1000.;
   gl_Position=v3dEnLaVia(m)?vec4(2.,2.,2.,1.):uV*vec4(p,1.);}`,
@@ -360,7 +367,7 @@ void main(){vec3 v=p-uOjo;float ds=length(v);vec3 c=pintaLluvia(tono,p.xz,.45+.4
 void main(){
   float h=b.w,w=h*g.y*.47,cy=uEspecie<.5?.74:uEspecie<1.5?.62:uEspecie<2.5?.55:uEspecie<3.5?.8:.66,ry=h*(uEspecie<.5?.20:uEspecie<2.5&&uEspecie>1.5?.42:uEspecie>2.5&&uEspecie<3.5?.16:.32);
   vec3 l=uLuz,u=normalize(cross(l,vec3(0.,1.,.001))),v=cross(u,l),c=u*a.x*w+v*a.y*sqrt(v.y*v.y*ry*ry+(1.-v.y*v.y)*w*w);
-  float y=max(0.,cy*h+c.y);vec3 p=b.xyz+vec3(c.x,0.,c.z);p.xz-=l.xz/max(l.y,.16)*y;p.y=altura(p.xz)+.006;
+  float y=max(0.,cy*h+c.y);vec3 p=b.xyz+vec3(c.x,0.,c.z);p.xz-=l.xz/max(l.y,.16)*y;p.y=altura(p.xz)+v3dAlza(p.xz)+.006;
   q=a;s=g.w*50.;z=1.-orilla(p.xz);gl_Position=v3dTapa(b.xz)?vec4(2.,2.,2.,1.):uV*vec4(p,1.);}`,
     `in vec2 q;in float s;in float z;out vec4 o;
 void main(){float r=length(q);if(r+N(q*4.+s)*.5>1.12)discard;o=vec4(.02,.03,.06,.40*z*clamp(uLuzColor.g,0.,1.));}`],
@@ -369,7 +376,7 @@ void main(){float r=length(q);if(r+N(q*4.+s)*.5>1.12)discard;o=vec4(.02,.03,.06,
 void main(){
   vec2 d=-uLuz.xz/max(uLuz.y,.35)*.45;vec2 e=normalize(d+1e-4);float l=min(length(d),.8);
   vec2 r=a+e*dot(a,e)*l*.6+d*.7;vec2 p=b.xz+r*b.w;q=a;z=1.-orilla(p);
-  gl_Position=v3dTapa(b.xz)?vec4(2.,2.,2.,1.):uV*vec4(p.x,b.y+altura(p)-altura(b.xz)+.0015,p.y,1.);}`,
+  gl_Position=v3dTapa(b.xz)?vec4(2.,2.,2.,1.):uV*vec4(p.x,b.y+altura(p)-altura(b.xz)+v3dAlza(p)+.0015,p.y,1.);}`,
     `in vec2 q;in float z;out vec4 o;void main(){o=vec4(.02,.03,.05,.52*z*(1.-smoothstep(.25,1.,length(q)))*clamp(uLuzColor.g,0.,1.));}`],
 
   // Vehículos modelados (coches.js). b: x y z y sentido; g: escala, giro, cabeceo, modo; h: color de la línea y largo medio.
