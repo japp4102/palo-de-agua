@@ -380,6 +380,11 @@ export function crearDibujo(g, terreno) {
         gl.bindVertexArray(e.metro.quietas.v);
         gl.drawArraysInstanced(gl.TRIANGLES, 0, 36, e.metro.quietas.n);
         triangulos += e.metro.quietas.n * 12;
+        if (e.metro.cercanas?.n) {
+          gl.bindVertexArray(e.metro.cercanas.v);
+          gl.drawArraysInstanced(gl.TRIANGLES, 0, 36, e.metro.cercanas.n);
+          triangulos += e.metro.cercanas.n * 12;
+        }
         if (e.metro.finas?.n) {
           gl.bindVertexArray(e.metro.finas.v);
           gl.drawArraysInstanced(gl.TRIANGLES, 0, 36, e.metro.finas.n);

@@ -269,6 +269,15 @@ test('un puente lleva tablero y barandas, sin talud', () => {
   assert.ok(hundido.hueco > 0, 'si el suelo tapa el tablero, se abre');
 });
 
+test('ladera tan empinada que el talud nunca sale: cara pegada a la vía y el suelo no se abre de más', () => {
+  const m = armar([recta()], [], { paso: 0.012, berma: [1.8], suelo: (x, z) => Y + Math.max(0, z) * 4 * 1.75 });
+  const v = vertices(m);
+  // media calzada 3,5 + berma 1,8 + cuneta 0,9 + cara 1,2 = 7,4 m
+  assert.ok(m.hueco > 0);
+  assert.ok(Math.max(...v.slice(v.length - m.hueco).map((q) => q[2])) < 0.0076);
+  assert.ok(Math.max(...v.slice(0, m.visibles).map((q) => q[2])) < 0.0076);
+});
+
 test('todos los cuadros publicados se pueden armar', () => {
   let tiras = 0;
   for (const clave of Object.keys(indice.cuadros)) {

@@ -14,6 +14,7 @@ const MODO = { tren: 0, tranvia: 1, bus: 2, cable: 3 };
 const LARGO = { trenPunta: 11.15, trenMedio: 11.15, tranviaPunta: 3.8, tranviaMedio: 3.8, busFrente: 4.9, busCola: 3.8, cabina: 1.25 };
 const TOPES = 900; // coches de cada malla
 const CERCA = 2.5; // km de la cámara al foco: más lejos no se dibujan columnas ni paredes de estación
+const LEJOS = 8; // km: más lejos no se dibuja ninguna pieza de estación
 const E = EXAGERACION;
 const M = E / 1000; // un metro de altura, en unidades de la escena
 const TABLERO = 1.2; // m de espesor (supuesto)
@@ -58,6 +59,9 @@ export function crearCapaMetro(g, base, cancelar, terreno) {
   let metro = null;
   let falla = false;
   let quietas = null;
+  let grupos = []; // piezas de cada estación visibles de lejos: { x, z, datos }
+  let cercanas = null; // las de las estaciones cerca de donde se mira
+  let cuales = '';
   let finas = null; // columnas y paredes de estación: solo de cerca
   let andenes = null;
   let moviles = null;
@@ -155,9 +159,16 @@ export function crearCapaMetro(g, base, cancelar, terreno) {
       return { x: q.x - (q.dz / h) * c, z: q.z + (q.dx / h) * c };
     })));
     const detalle = [];
+    const porEstacion = new Map();
     for (const e of cajasDeEstaciones(andenes, { caminos, lineas: metro.lineas, suelo: (x, z) => terreno.enMalla(x, z), busEn })) {
-      (e.fina ? detalle : v).push(e.x, e.y, e.z, e.l, e.a, e.h, e.giro, e.cab, ...e.c, TIPO.concreto);
+      let destino = detalle;
+      if (!e.fina) {
+        if (!porEstacion.has(e.est)) porEstacion.set(e.est, { x: e.x, z: e.z, datos: [] });
+        destino = porEstacion.get(e.est).datos;
+      }
+      destino.push(e.x, e.y, e.z, e.l, e.a, e.h, e.giro, e.cab, ...e.c, TIPO.concreto);
     }
+    grupos = [...porEstacion.values()]; cuales = null;
     // El balasto del tren a ras de suelo se pinta en la textura de las calles, para que la vía no quede sobre el agua del río.
     const bajos = caminos.flatMap(({ linea, p }) => (linea.modo === 'tren' ? p.slice(1).map((q, k) => [p[k], q]).filter(([a, q]) => a.alto < 2.5 * M && q.alto < 2.5 * M) : []));
     // Donde el bus va por un tramo sin calle dibujada se le pinta debajo una calzada angosta (clase 0, el mismo asfalto).
@@ -244,7 +255,18 @@ export function crearCapaMetro(g, base, cancelar, terreno) {
         gl.bindBuffer(gl.ARRAY_BUFFER, m.b);
         gl.bufferSubData(gl.ARRAY_BUFFER, 0, m.datos, 0, m.n * FLOTANTES);
       }
-      return { quietas, finas: dist < CERCA ? finas : null, moviles, corredor };
+      // Estaciones: solo las de alrededor de donde se mira, y de muy lejos ninguna. El búfer se rehace solo si cambian.
+      const radio = dist < LEJOS ? Math.max(2.5, dist * 2) : 0;
+      const van = grupos.filter((q) => Math.hypot(q.x - foco[0], q.z - foco[2]) < radio);
+      const clave = van.map((q) => grupos.indexOf(q)).join();
+      if (clave !== cuales) {
+        cuales = clave;
+        if (cercanas) { g.soltar('VertexArray', cercanas.v); g.soltar('Buffer', cercanas.b); }
+        const datos = van.flatMap((q) => q.datos);
+        const b = g.buffer(new Float32Array(datos.length ? datos : FLOTANTES));
+        cercanas = { b, v: malla(b), n: datos.length / FLOTANTES };
+      }
+      return { quietas, cercanas, finas: dist < CERCA ? finas : null, moviles, corredor };
     },
     /** Estaciones cercanas con sus próximas salidas programadas, para rotularlas. */
     rotulos(foco, dist, ms) {

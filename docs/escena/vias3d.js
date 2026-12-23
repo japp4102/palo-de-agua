@@ -16,8 +16,11 @@ const M = EXAGERACION / 1000; // un metro de altura del terreno, en unidades de 
 const R = 1 / 1000; // metro real: tablero, baranda, cuneta y defensa no se exageran
 const FLOTANTES = 15;
 const DIST_MAX = 12; // más lejos la vía se ve con la línea de lejos.png
+const DIST_CORTA = 1.5; // en liviana y media las vías en 3D solo van de cerca (velocidad): más lejos, las calles pintadas
 const [PRIMERO, PUENTE, TUNEL, PILA, UNVIA] = [1, 2, 4, 8, 16];
 const [CALZADA, BERMA, CORTE, LLENO, CONCRETO, BARANDA, BOCA] = [0, 1, 2, 3, 4, 5, 6];
+const CARA = 1.2; // m: donde la ladera es tan empinada que el talud nunca sale, cara de roca pegada a la vía
+const QUIEBRE = 0.8; // m: lo más que puede salir de más un talud por cada metro de vía; así no salta entre secciones
 const CELDA = 0.04; // km de cada celda para saber si otra vía está al lado
 
 const v = (x) => x.toFixed(4);
@@ -42,8 +45,9 @@ void main(){
   vec2 u=(p.xz-uVen.xy)/uVen.z;if(max(abs(u.x-.5),abs(u.y-.5))>.485)discard;
   vec3 v=p-uOjo;float ds=length(v);
   vec3 n=normalize(cross(dFdx(p),dFdy(p)));
-  // Un corte visto por detrás es la ladera misma: no se pinta, para que no tape la calzada.
-  if(m.x>1.5&&m.x<2.5&&dot(n.y<0.?-n:n,v)>0.)discard;
+  // Un corte visto por detrás es la ladera misma: no se pinta, para que no tape la calzada. Las caras casi
+  // verticales se pintan siempre: ahí el sentido de la normal es ruido y salían punteadas.
+  if(m.x>1.5&&m.x<2.5&&abs(n.y)>.08&&dot(n.y<0.?-n:n,v)>0.)discard;
   if(dot(n,v)>0.)n=-n;
   float grano=N(p.xz*90.),mancha=N(p.xz*14.+3.),so=texture(tSombra,uvR(p.xz)).r,k=m.x,ciudad=texture(tFormas,uvR(p.xz)).a;
   float lat=q.x,largo=q.y*1000.,hw=q.z,t=q.w;
@@ -150,34 +154,46 @@ export function armar(tiras, bocas, { paso, berma, clases = 6, suelo, otra = () 
           const corte = suelo(orilla[0], orilla[2]) > orilla[1] + 0.3 * M; const sube = corte ? M : -M / 1.5;
           const fondo = corte ? [orilla[0] + (q.nx * lado * 0.9) / 1000, orilla[1] - 0.35 * R, orilla[2] + (q.nz * lado * 0.9) / 1000] : orilla;
           const en2 = (d) => [fondo[0] + (q.nx * lado * d) / 1000, fondo[1] + sube * d, fondo[2] + (q.nz * lado * d) / 1000];
-          let d = 0; let pie = null; let junto = false;
+          let d = 0; let antes = 0; let pie = null; let junto = false; let sale = CARA;
+          const fuera = (c) => (corte ? c[1] >= suelo(c[0], c[2]) : c[1] <= suelo(c[0], c[2]));
           while (!pie) {
-            const c = en2(d); const g = suelo(c[0], c[2]); const vecina = d > 0 ? otra(c[0], c[2], tira, p[0].s + q.s) : null;
-            if (vecina !== null) { pie = [c[0], vecina * M - 0.0002, c[2]]; junto = true; }
-            else if (corte ? c[1] >= g : c[1] <= g) pie = en2(d + 0.6);
-            else if (d >= (corte ? 60 : 24)) pie = c; // un corte hondo se abre hasta salir al suelo: sin muros sueltos en la ladera
-            else d += d < 6 ? 1.5 : 3;
+            const c = en2(d); const vecina = d > 0 ? otra(c[0], c[2], tira, p[0].s + q.s) : null;
+            if (vecina !== null) { pie = [c[0], vecina * M - 0.0002, c[2]]; junto = true; sale = d; }
+            else if (fuera(c)) {
+              // El punto justo donde el talud toca el suelo, partiendo el último paso.
+              let [lo, hi] = [antes, d];
+              for (let k = 0; k < 6 && hi > lo; k += 1) { const m = (lo + hi) / 2; if (fuera(en2(m))) hi = m; else lo = m; }
+              sale = hi; pie = en2(hi);
+            } else if (d >= (corte ? 36 : 18)) pie = en2(CARA); // nunca sale: cara de roca o muro corto, sin abrir más suelo
+            else { antes = d; d += d < 6 ? 1.5 : 3; }
           }
-          Object.assign(L, { fondo, pie, junto, tipo: corte ? CORTE : LLENO });
+          Object.assign(L, { fondo, pie, junto, sale, en2, tipo: corte ? CORTE : LLENO });
         }
         s.lados.push(L);
       }
       return s;
     });
 
-    // El pie del talud se promedia a lo largo de la vía: si uno llega lejos y el vecino no, salían picos.
+    // El talud no salta entre secciones vecinas: lo que sale cambia como mucho QUIEBRE por metro de vía (solo se recorta,
+    // en las dos direcciones). Donde se recorta, lo que falta hasta el suelo es la cara de roca o el muro.
     for (const k of [0, 1]) {
-      // Se promedian lo que sale y lo que sube, cada uno hacia su propio lado: en una curva cerrada no se cruza la calzada.
-      const sale = secciones.map((S) => { const L = S.lados[k]; return L.pie ? [Math.hypot(L.pie[0] - L.fondo[0], L.pie[2] - L.fondo[2]), L.pie[1] - L.fondo[1]] : null; });
-      secciones.forEach((S, i) => {
-        const L = S.lados[k]; if (!L.pie) return;
-        const suma = [0, 0]; let n = 0;
-        for (let j = Math.max(0, i - 3); j <= Math.min(secciones.length - 1, i + 3); j += 1) if (secciones[j].lados[k].tipo === L.tipo) { sale[j].forEach((v, t) => { suma[t] += v; }); n += 1; }
-        // Contra otra vía el pie se queda donde está; nunca más allá de lo propio.
-        if (!L.junto && sale[i][0] > suma[0] / n) { const d = (L.lado * suma[0]) / n; L.pie = [L.fondo[0] + S.q.nx * d, L.fondo[1] + (sale[i][1] * (suma[0] / n)) / sale[i][0], L.fondo[2] + S.q.nz * d]; }
-        // Donde el talud no alcanza el suelo va un muro: de contención abajo, o de sostenimiento en el corte.
+      const lados = secciones.map((S) => S.lados[k]);
+      for (const sentido of [1, -1]) {
+        for (let i = sentido > 0 ? 1 : lados.length - 2; i >= 0 && i < lados.length; i += sentido) {
+          const L = lados[i]; const V = lados[i - sentido];
+          if (!L.pie || !V.pie || L.junto || V.junto || V.tipo !== L.tipo) continue;
+          L.sale = Math.min(L.sale, V.sale + QUIEBRE * Math.abs(secciones[i].q.s - secciones[i - sentido].q.s) * 1000);
+        }
+      }
+      lados.forEach((L, i) => {
+        const S = secciones[i]; if (!L.pie) return;
+        if (!L.junto) L.pie = L.en2(L.sale);
         const g = suelo(L.pie[0], L.pie[2]); const falta = g - L.pie[1];
-        L.muro = (L.tipo === CORTE ? falta > 0.5 * M : falta < -1.5 * M) || (L.junto && Math.abs(falta) > 1.5 * M) ? [L.pie[0], g + Math.sign(falta) * 0.3 * M, L.pie[2]] : null;
+        const corte = L.tipo === CORTE;
+        // El talud que llega al suelo termina justo encima de él; el que no llega se completa con cara de roca o muro.
+        // Contra otra vía no se levanta pared hasta el suelo: ese lado ya lo abre y lo cierra el corte de la vecina.
+        L.muro = (L.junto ? falta < -1.5 * M : corte ? falta > 0.5 * M : falta < -1.5 * M) ? [L.pie[0], g + Math.sign(falta) * 0.3 * M, L.pie[2]] : null;
+        if (!L.muro && !L.junto) L.pie = [L.pie[0], g + (corte ? 0.25 : -0.25) * M, L.pie[2]];
         L.hondo = Math.abs(g - L.orilla[1]) / M;
       });
     }
@@ -208,15 +224,34 @@ export function armar(tiras, bocas, { paso, berma, clases = 6, suelo, otra = () 
         } else if (a.pie && b.pie) {
           const t = (S, q, k) => de(S, l, q, { t: k, hondo: (S === A ? a : b).hondo });
           if (a.fondo !== a.orilla || b.fondo !== b.orilla) cara(partes.corte, a.orilla, a.fondo, b.orilla, b.fondo, CONCRETO, de(A, l, a.orilla), de(A, l, a.fondo), de(B, l, b.orilla), de(B, l, b.fondo));
-          cara(partes.corte, a.fondo, a.pie, b.fondo, b.pie, a.tipo, t(A, a.fondo, 0), t(A, a.pie, 1), t(B, b.fondo, 0), t(B, b.pie, 1));
-          if (a.muro || b.muro) cara(partes.resto, a.pie, a.muro ?? a.pie, b.pie, b.muro ?? b.pie, CONCRETO, de(A, l, a.pie), de(A, l, a.muro ?? a.pie), de(B, l, b.pie), de(B, l, b.muro ?? b.pie));
+          cara(partes.corte, a.fondo, a.pie, b.fondo, b.pie, a.tipo === b.tipo ? a.tipo : LLENO, t(A, a.fondo, 0), t(A, a.pie, 1), t(B, b.fondo, 0), t(B, b.pie, 1));
+          const mixto = a.tipo !== b.tipo;
+          if (a.muro || b.muro) {
+            // En corte la cara es de roca (color de talud); en relleno, muro de concreto.
+            const roca = a.tipo === CORTE && !mixto;
+            const o = (S, q) => de(S, l, q, roca ? { t: 0.1, hondo: (S === A ? a : b).hondo } : {});
+            cara(partes.resto, a.pie, a.muro ?? a.pie, b.pie, b.muro ?? b.pie, roca ? CORTE : CONCRETO, o(A, a.pie), o(A, a.muro ?? a.pie), o(B, b.pie), o(B, b.muro ?? b.pie));
+          }
           // Defensa al borde de los rellenos altos.
           if (a.tipo === LLENO && a.hondo > 3) {
             const alta = (q) => [q[0], q[1] + 0.8 * R, q[2]];
             cara(partes.resto, alta(a.orilla), a.orilla, alta(b.orilla), b.orilla, BARANDA, de(A, l, a.orilla), de(A, l, a.orilla), de(B, l, b.orilla), de(B, l, b.orilla));
           }
           // El hueco del suelo: la calzada siempre, y en corte todo lo que ocupa el talud.
-          cara(partes.hueco, ca, a.tipo === CORTE ? a.pie : a.orilla, cb, b.tipo === CORTE ? b.pie : b.orilla, 0);
+          const ea = a.tipo === CORTE ? a.pie : a.orilla; const eb = b.tipo === CORTE ? b.pie : b.orilla;
+          cara(partes.hueco, ca, ea, cb, eb, 0);
+          // Entre dos secciones el suelo puede subir por encima del borde de ese hueco: se cierra siguiendo el terreno,
+          // para que no quede una rendija.
+          if ((a.tipo === CORTE || b.tipo === CORTE) && !a.junto && !b.junto) {
+            const borde = [0, 1, 2, 3, 4].map((n) => {
+              const q = ea.map((v, j) => v + ((eb[j] - v) * n) / 4);
+              return [q, [q[0], Math.max(q[1], gs(q) + 0.3 * M), q[2]]];
+            });
+            if (borde.slice(1, 4).some(([q, arriba]) => arriba[1] - q[1] > 0.8 * M)) {
+              const o = de(A, l, ea, { t: 0.1, hondo: Math.max(a.hondo, b.hondo) });
+              for (let n = 0; n < 4; n += 1) cara(partes.resto, borde[n][0], borde[n][1], borde[n + 1][0], borde[n + 1][1], CORTE, o);
+            }
+          }
           // Donde el corte termina contra un túnel o un puente, la sección se cierra con tierra.
           for (const [S, L, vecina] of [[A, a, secciones[i - 1]], [B, b, secciones[i + 1] && secciones[i + 1].q.f & (PUENTE | TUNEL) ? B : null]]) {
             if (!vecina || (S === A && !(vecina.q.f & (PUENTE | TUNEL))) || L.tipo !== CORTE) continue;
@@ -389,7 +424,7 @@ export function crearVias3d(g, base, cancelar, terreno) {
     /** Antes del cuadro: pide lo que falte y vuelve a pintar las texturas de recorte si la vista cambió de sitio. */
     preparar(e) {
       if (!lejos) pedirLejos();
-      const activo = e.dist < DIST_MAX && e.capas.calles !== false && !!terreno.mapa;
+      const activo = e.dist < (e.nivel.malla > 1 ? DIST_CORTA : DIST_MAX) && e.capas.calles !== false && !!terreno.mapa;
       // -1: la capa de calles está apagada y tampoco va la línea de lejos.
       ventana = [ventana[0], ventana[1], ventana[2], e.capas.calles === false ? -1 : activo ? 1 : 0];
       dibujables = [];
