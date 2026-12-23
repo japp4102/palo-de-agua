@@ -4,7 +4,8 @@ import { bajarCable, cajasDeEstaciones, puntosDeRiel } from './andenes.js';
 import { pedir } from './pedir.js';
 import { BUS, carril, crearMetro } from '../metro.js';
 import { FORMACION, MALLAS } from './coches.js';
-import { EXAGERACION, RELIEVE, aX, aZ } from './geo.js';
+import { RIEL, SINRAYA, mallaDe, registrosDe } from './calle.js';
+import { EXAGERACION, aX, aZ } from './geo.js';
 
 const FLOTANTES = 12; // x y z, medio largo, medio ancho, medio alto, giro, cabeceo, r g b, tipo
 export const TIPO = Object.freeze({ concreto: 0, linea: 1, vehiculo: 2, cable: 3 });
@@ -25,12 +26,7 @@ const VIA = { tren: 0.0024, tranvia: 0.0018 };
 /** Todo el recorrido de trenes y tranvía, también en viaducto, con el mismo registro de las calles: ahí no nacen árboles. */
 export const rielesDe = (lista) => {
   const t = lista.flatMap(({ linea, p }, i) => ((linea.modo === 'tren' || linea.modo === 'tranvia') && i % 2 === 0 ? p.slice(1).map((q, k) => [p[k], q]) : []));
-  const d = new DataView(new ArrayBuffer(t.length * 10));
-  t.forEach(([a, q], k) => {
-    [(a.x - RELIEVE.x0) / RELIEVE.ancho, (a.z - RELIEVE.z0) / RELIEVE.alto, (q.x - RELIEVE.x0) / RELIEVE.ancho, (q.z - RELIEVE.z0) / RELIEVE.alto].forEach((w, j) => d.setUint16(k * 10 + j * 2, Math.round(Math.max(0, Math.min(1, w)) * 65535), true));
-    d.setUint8(k * 10 + 8, 3);
-  });
-  return new Uint8Array(d.buffer);
+  return registrosDe(t.map(([a, q]) => [a, q, RIEL]));
 };
 
 /** Metros donde se muestrea un trazo: todos sus vértices y, entre ellos, cada `cada` metros. Así no se cortan las esquinas. */
@@ -171,18 +167,12 @@ export function crearCapaMetro(g, base, cancelar, terreno) {
     grupos = [...porEstacion.values()]; cuales = null;
     // El balasto del tren a ras de suelo se pinta en la textura de las calles, para que la vía no quede sobre el agua del río.
     const bajos = caminos.flatMap(({ linea, p }) => (linea.modo === 'tren' ? p.slice(1).map((q, k) => [p[k], q]).filter(([a, q]) => a.alto < 2.5 * M && q.alto < 2.5 * M) : []));
-    // Donde el bus va por un tramo sin calle dibujada se le pinta debajo una calzada angosta (clase 0, el mismo asfalto).
-    const sueltos = caminos.flatMap(({ linea, p }) => (linea.modo === 'bus' ? p.slice(1).map((q, k) => [p[k], q, 0]).filter(([a]) => !a.calle) : []));
-    const pintar = [...bajos.map(([a, q]) => [a, q, 3]), ...sueltos];
-    const franja = new DataView(new ArrayBuffer(Math.max(1, pintar.length) * 10));
-    pintar.forEach(([a, q, clase], k) => {
-      [(a.x - RELIEVE.x0) / RELIEVE.ancho, (a.z - RELIEVE.z0) / RELIEVE.alto, (q.x - RELIEVE.x0) / RELIEVE.ancho, (q.z - RELIEVE.z0) / RELIEVE.alto].forEach((w, j) => franja.setUint16(k * 10 + j * 2, Math.round(Math.max(0, Math.min(1, w)) * 65535), true));
-      franja.setUint8(k * 10 + 8, clase);
-    });
+    // Donde el bus va por un tramo sin calle dibujada se le pinta debajo una calzada angosta (clase menor, el mismo asfalto).
+    const sueltos = caminos.flatMap(({ linea, p }) => (linea.modo === 'bus' ? p.slice(1).map((q, k) => [p[k], q, 5 | SINRAYA]).filter(([a]) => !a.calle) : []));
+    const pintar = [...bajos.map(([a, q]) => [a, q, RIEL]), ...sueltos];
     if (corredor) { g.soltar('VertexArray', corredor.v); g.soltar('Buffer', corredor.b); }
     tira ??= g.buffer(new Float32Array([0, -1, 1, -1, 0, 1, 1, 1]));
-    const bf = g.buffer(new Uint8Array(franja.buffer));
-    corredor = { b: bf, n: pintar.length, datos: rielesDe(caminos), v: g.malla([[0, tira, 2], [1, bf, 4, gl.UNSIGNED_SHORT, true, 10, 0, 1], [2, bf, 1, gl.UNSIGNED_BYTE, false, 10, 8, 1]]) };
+    corredor = { ...mallaDe(g, tira, registrosDe(pintar)), datos: rielesDe(caminos) };
     if (quietas) { g.soltar('VertexArray', quietas.v); g.soltar('Buffer', quietas.b); }
     const b = g.buffer(new Float32Array(v));
     quietas = { b, v: malla(b), n: v.length / FLOTANTES };

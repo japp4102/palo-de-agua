@@ -2,6 +2,7 @@
 // Dónde hay árboles sale de geo/verde.png y geo/verde_valle.png (ESA WorldCover 2021 y OpenStreetMap). El lugar exacto de cada
 // uno, su especie y su tamaño no son un dato. Ninguno nace sobre un techo, una calzada, la vía del metro, una cancha o el agua.
 // Aquí no hay dibujo: esto corre en un hilo aparte (obrero-arboles.js) y arboles.js lo lleva a la tarjeta.
+import { BYTES, RIEL, mediaDe, tramoDe } from './calle.js';
 import { RELIEVE, aX, aZ, limitar, suave } from './geo.js';
 import { crearTerreno } from './relieve.js';
 
@@ -17,9 +18,6 @@ export const TAMANOS = 4; // tamaños de parcela: cada uno mide el doble del ant
 const ALZA = 0.0013; // metros a la escena, con la misma exageración de los edificios
 const MARGEN = 0.1; // lo que se guarda a los lados de la vista, como parte de la distancia: la lista llega unos cuadros después que la cámara
 export const [TECHO, ORILLA, CALZADA] = [1, 2, 4]; // marcas de cada celda ocupada
-/** Media calzada en km por clase (3 es el riel). Las mismas medidas con que se pinta la calle. */
-const MEDIA = [0.0032, 0.005, 0.0075, 0.009];
-
 const azar = (a, b, c) => { let h = Math.imul(a, 374761393) ^ Math.imul(b, 668265263) ^ Math.imul(c, 2147483647 - 1274126177); h = Math.imul(h ^ (h >>> 13), 1274126177); h = Math.imul(h ^ (h >>> 16), 2246822519); return ((h ^ (h >>> 13)) >>> 0) / 4294967296; };
 
 /** Lee los grados de verde: cada imagen trae 0 nada, 85 pasto, 170 árboles sueltos y 255 bosque. */
@@ -87,14 +85,12 @@ export function crearOcupado(cx, cz) {
       }
       return fin * 10 + 10 > d.byteLength ? 0 : fin;
     },
-    /** Registros de 10 bytes: x0 z0 x1 z1 y clase. Marca la calzada con su andén y, aparte, la orilla donde cabe un árbol de calle. */
+    /** Registros de calle (calle.js). Marca la calzada con su andén y, aparte, la orilla donde cabe un árbol de calle. */
     tramos(bytes, desde = 0, cuantos = Infinity) {
       const d = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-      const hasta = Math.min(Math.floor(d.byteLength / 10), desde + cuantos);
-      for (let o = desde * 10; o < hasta * 10; o += 10) {
-        const ax = RELIEVE.x0 + (d.getUint16(o, true) / 65535) * RELIEVE.ancho; const az = RELIEVE.z0 + (d.getUint16(o + 2, true) / 65535) * RELIEVE.alto;
-        const bx = RELIEVE.x0 + (d.getUint16(o + 4, true) / 65535) * RELIEVE.ancho; const bz = RELIEVE.z0 + (d.getUint16(o + 6, true) / 65535) * RELIEVE.alto;
-        const clase = d.getUint8(o + 8); const r = (MEDIA[clase] ?? MEDIA[0]) + 0.0028; const fuera = r + 0.007;
+      const hasta = Math.min(Math.floor(d.byteLength / BYTES), desde + cuantos);
+      for (let o = desde * BYTES; o < hasta * BYTES; o += BYTES) {
+        const { ax, az, bx, bz, clase, ancho } = tramoDe(d, o); const r = mediaDe(clase, ancho).calzada / 1000 + 0.0028; const fuera = r + 0.007;
         const [minX, maxX, minZ, maxZ] = [Math.min(ax, bx) - fuera, Math.max(ax, bx) + fuera, Math.min(az, bz) - fuera, Math.max(az, bz) + fuera];
         if (maxX < x0 || maxZ < z0 || minX > x0 + LADO_X || minZ > z0 + LADO_Z) continue;
         const dx = bx - ax; const dz = bz - az; const l2 = dx * dx + dz * dz || 1e-12;
@@ -102,10 +98,10 @@ export function crearOcupado(cx, cz) {
         for (let j = j0; j <= j1; j += 1) for (let i = i0; i <= i1; i += 1) {
           const qx = x0 + (i + 0.5) * px - ax; const qz = z0 + (j + 0.5) * pz - az;
           const u = limitar((qx * dx + qz * dz) / l2, 0, 1); const e = (qx - dx * u) ** 2 + (qz - dz * u) ** 2;
-          if (e < r * r) poner(i, j, CALZADA); else if (e < fuera * fuera && clase < 3) poner(i, j, ORILLA);
+          if (e < r * r) poner(i, j, CALZADA); else if (e < fuera * fuera && clase !== RIEL) poner(i, j, ORILLA);
         }
       }
-      return hasta * 10 + 10 > d.byteLength ? 0 : hasta;
+      return hasta * BYTES + BYTES > d.byteLength ? 0 : hasta;
     },
     en(x, z) {
       const i = Math.floor((x - x0) / px); const j = Math.floor((z - z0) / pz);

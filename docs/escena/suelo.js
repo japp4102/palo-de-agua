@@ -5,15 +5,18 @@
 // Trabaja por parcelas de 24 x 24 puntos del relieve (unos 2 km). Todo sale de la posición y de las vías cercanas, así que dos
 // parcelas vecinas calculan lo mismo en su borde. La celda entera que toca una afinada se triangula en abanico: usa los puntos
 // finos de esa arista, y entre lo grueso y lo fino no queda ninguna unión en T.
+import { ENSANCHE } from './calle.js';
 import { EXAGERACION, RELIEVE } from './geo.js';
 
+export { ENSANCHE };
 const M = EXAGERACION / 1000;
 const [PUENTE, TUNEL, PILA] = [2, 4, 8];
 export const LADO = 24; // puntos del relieve por parcela: divisible por los tres saltos
 export const FINOS = [0, 12, 10, 8]; // partes de cada punto del relieve por salto: 7, 9 y 11 m
 export const BAJO = 0.5; // m entre la calzada y el suelo que la sostiene
+const BAJO_PUNTA = 0.18; // m en la punta que sigue como calle pintada: el paso no se nota
+const LLEGA = 0.025; // km en que el suelo sube de BAJO a BAJO_PUNTA
 export const BAJO_PUENTE = 2; // m del suelo al tablero: su espesor y algo de aire
-export const ENSANCHE = 0.35; // la calzada se dibuja este tanto más ancha que la medida (vias3d.js)
 const ALCANCE = 65; // m desde el borde de la vía hasta donde puede mover el suelo
 const ANILLO = [45, 120]; // m del eje entre los que el relieve fino pasa a la malla gruesa (salto 2 y 3)
 const HONDONADA = 3.5; // m de rasante sobre el suelo desde los que va puente bajo y no relleno
@@ -103,11 +106,17 @@ export function tramosDe(tira, mapa, sueltas = 0) {
   return lista;
 }
 
+/** Metros del suelo a la calzada en la distancia `s` (km) de una tira de largo `L`: casi nada en una punta suelta. */
+export const bajoEn = (s, L, sueltas) => {
+  const d = Math.min(sueltas & 1 ? s : Infinity, sueltas & 2 ? L - s : Infinity); const t = Math.max(0, Math.min(1, d / LLEGA));
+  return t >= 1 ? BAJO : BAJO_PUNTA + (BAJO - BAJO_PUNTA) * t * t * (3 - 2 * t);
+};
+
 /** Los segmentos de una tira en metros desde la esquina de la caja, partidos donde cambia el modo. */
 function piezasDe(tira, mapa, berma, sueltas) {
   if (tira.piezas?.mapa !== mapa) tira.piezas = { mapa };
   if (tira.piezas[sueltas]) return tira.piezas[sueltas];
-  const tramos = tramosDe(tira, mapa, sueltas); const lista = []; let s = 0; let k = 0;
+  const tramos = tramosDe(tira, mapa, sueltas); const lista = []; let s = 0; let k = 0; const L = tramos.at(-1)?.s1 ?? 0;
   for (let i = 0; i + 1 < tira.length; i += 1) {
     const a = tira[i]; const b = tira[i + 1]; const l = Math.hypot(b.x - a.x, b.z - a.z); if (l < 1e-6) continue;
     const clase = Math.min(5, a.f >> 5); const alza = (6 - clase) * 0.04; const bm = Math.max(0.7, berma[clase] ?? 0);
@@ -117,7 +126,7 @@ function piezasDe(tira, mapa, berma, sueltas) {
       const t1 = Math.min(1, (tramos[k].s1 - s) / l); const fin = k + 1 === tramos.length || t1 > 1 - 1e-7 ? 1 : t1;
       const en = (t) => ({ x: (a.x + (b.x - a.x) * t - RELIEVE.x0) * 1000, z: (a.z + (b.z - a.z) * t - RELIEVE.z0) * 1000, y: a.y + (b.y - a.y) * t + alza, w: ((a.w + (b.w - a.w) * t) / 2) * (1 + ENSANCHE) + bm, izq: a.izq + (b.izq - a.izq) * t, der: a.der + (b.der - a.der) * t });
       const [A, B] = [en(t0), en(fin)]; const largo = Math.hypot(B.x - A.x, B.z - A.z);
-      if (largo > 1e-3) lista.push({ tira, A, B, largo, ux: (B.x - A.x) / largo, uz: (B.z - A.z) / largo, modo: tramos[k].modo, antes: lista.at(-1) ?? null, sigue: null });
+      if (largo > 1e-3) lista.push({ tira, A, B, largo, ux: (B.x - A.x) / largo, uz: (B.z - A.z) / largo, modo: tramos[k].modo, s0: s + l * t0, L, sueltas, antes: lista.at(-1) ?? null, sigue: null });
       if (lista.length > 1) lista.at(-2).sigue = lista.at(-1);
       t0 = fin;
     }
@@ -183,7 +192,8 @@ export function afinar(mapa, salto, ci, cj, tiras, berma) {
 
   const puntas2 = [];
   for (const [p, r] of toca) {
-    const { A, B, ux, uz, largo } = p; const puente = p.modo === PUENTE; const bajo = puente ? BAJO_PUENTE : BAJO;
+    const { A, B, ux, uz, largo } = p; const puente = p.modo === PUENTE; const cerca = !puente && p.sueltas && ((p.sueltas & 1 && p.s0 < LLEGA) || (p.sueltas & 2 && p.L - p.s0 - largo / 1000 < LLEGA));
+    const bajoDe = (a) => (puente ? BAJO_PUENTE : cerca ? bajoEn(p.s0 + a / 1000, p.L, p.sueltas) : BAJO); const [bajoA, bajoB] = [bajoDe(0), bajoDe(largo)];
     const [vA, vB] = [haySigue(p, A, p.antes), haySigue(p, B, p.sigue)];
     const i0 = Math.max(0, Math.ceil((Math.min(A.x, B.x) - r) / cx) - I0); const i1 = Math.min(nx - 1, Math.floor((Math.max(A.x, B.x) + r) / cx) - I0);
     const j0 = Math.max(0, Math.ceil((Math.min(A.z, B.z) - r) / cz) - J0); const j1 = Math.min(nz - 1, Math.floor((Math.max(A.z, B.z) + r) / cz) - J0);
@@ -195,6 +205,7 @@ export function afinar(mapa, salto, ci, cj, tiras, berma) {
         const w = A.w + (B.w - A.w) * t; const pend = lat < 0 ? A.izq + (B.izq - A.izq) * t : A.der + (B.der - A.der) * t;
         const y = A.y + (B.y - A.y) * t + pend * Math.min(d, w + repisa); const f = d - w;
         if (f > ALCANCE + repisa) continue;
+        const bajo = cerca ? bajoDe(a) : bajoA;
         techo[o] = Math.min(techo[o], y - bajo + sube(f - repisa));
         if (!puente) piso[o] = Math.max(piso[o], y - bajo - baja(f - lomo));
         continue;
@@ -206,7 +217,7 @@ export function afinar(mapa, salto, ci, cj, tiras, berma) {
         const e = a < 0 ? propio.B : propio.A; const b = ((i + I0) * cx - e.x) * propio.ux + ((j + J0) * cz - e.z) * propio.uz;
         if ((a < 0 ? b < 0 : b > 0) && propio.modo === p.modo) continue; // le toca a la pieza vecina
       }
-      puntas2.push(o, d, Q.y - bajo, Q.w, otro?.modo === TUNEL ? largoFuera : -1, Math.abs(lat), puente ? 1 : 0, (a < 0 ? p.sueltaA : p.sueltaB) ? largoFuera : -1);
+      puntas2.push(o, d, Q.y - (a < 0 ? bajoA : bajoB), Q.w, otro?.modo === TUNEL ? largoFuera : -1, Math.abs(lat), puente ? 1 : 0, (a < 0 ? p.sueltaA : p.sueltaB) ? largoFuera : -1);
     }
   }
   // Las puntas, después: solo mandan donde no hay otra vía más cerca de lado (la que sigue en otra tira).
@@ -236,18 +247,19 @@ export function afinar(mapa, salto, ci, cj, tiras, berma) {
   // Repaso: se mira la calzada cada 4 m. Donde un triángulo fino todavía asoma (dos vías pegadas, una boca), sus tres puntos
   // bajan lo que sobra. Cada punto baja lo más que le pidan, sin importar el orden: las parcelas vecinas dan lo mismo.
   const baja2 = new Float32Array(n);
-  for (const tira of new Set(toca.map(([p]) => p.tira))) for (const q of repartir(tira, 0.004)) {
+  for (const tira of new Set(toca.map(([p]) => p.tira))) { const finas = repartir(tira, 0.004); const suelta = sueltas.get(tira); for (const q of finas) {
     if (q.f & TUNEL) continue;
     const [X, Z] = [(q.x - RELIEVE.x0) * 1000, (q.z - RELIEVE.z0) * 1000]; if (X < caja[0] - 20 || X > caja[2] + 20 || Z < caja[1] - 20 || Z > caja[3] + 20) continue;
     const clase = Math.min(5, q.f >> 5); const w = (q.w / 2) * (1 + ENSANCHE) + Math.max(0.7, berma[clase] ?? 0);
+    const aire = suelta ? 0.6 * bajoEn(q.s, finas.at(-1).s, suelta) : 0.3;
     for (let l = -1; l <= 1; l += 0.25) {
       const [a, b] = [(X + q.nx * l * w) / cx - I0, (Z + q.nz * l * w) / cz - J0]; const i = Math.floor(a); const j = Math.floor(b); if (i < 0 || j < 0 || i >= nx - 1 || j >= nz - 1) continue;
       const [u, t] = [a - i, b - j]; const o = j * nx + i; const [B, C] = [o + 1, o + nx]; const A = u + t <= 1 ? o : C + 1;
       const h = A === o ? suelo[o] + u * (suelo[B] - suelo[o]) + t * (suelo[C] - suelo[o]) : suelo[A] + (1 - u) * (suelo[C] - suelo[A]) + (1 - t) * (suelo[B] - suelo[A]);
-      const sobra = h / M - (q.y + (6 - clase) * 0.04 + (l < 0 ? q.izq : q.der) * Math.abs(l) * w) + 0.3;
+      const sobra = h / M - (q.y + (6 - clase) * 0.04 + (l < 0 ? q.izq : q.der) * Math.abs(l) * w) + aire;
       if (sobra > 0) for (const c of [A, B, C]) if (sobra > baja2[c]) baja2[c] = sobra;
     }
-  }
+  } }
   for (let o = 0; o < n; o += 1) {
     if (!peso[o]) continue; const h = suelo[o] - baja2[o] * M;
     manda[o] = ((h - natural[o]) / M) * peso[o]; mueve[o] = Math.abs(h - malla[o]) < 1e-7 ? 0 : (h - malla[o]) * peso[o];
@@ -297,5 +309,5 @@ export function afinar(mapa, salto, ci, cj, tiras, berma) {
     const [A, B, C, D] = [mueve[o], mueve[o + 1], mueve[o + nx], mueve[o + nx + 1]];
     return u + w <= 1 ? A + u * (B - A) + w * (C - A) : D + (1 - u) * (C - D) + (1 - w) * (B - D);
   };
-  return { ci, cj, tramos: (t) => tramosDe(t, mapa, sueltas.get(t)), vertices: new Float32Array(vertices), indices: new Uint32Array(indices), celdas, movido, en: (x, z) => { const [a, b] = aPunto(mapa, x, z); return enTriangulo(mapa, s, a, b) + movido(x, z); } };
+  return { ci, cj, tramos: (t) => tramosDe(t, mapa, sueltas.get(t)), sueltas: (t) => sueltas.get(t) ?? 0, vertices: new Float32Array(vertices), indices: new Uint32Array(indices), celdas, movido, en: (x, z) => { const [a, b] = aPunto(mapa, x, z); return enTriangulo(mapa, s, a, b) + movido(x, z); } };
 }

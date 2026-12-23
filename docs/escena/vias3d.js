@@ -7,9 +7,10 @@
 // el paso a las calles pintadas sea gradual.
 import { EXAGERACION, RELIEVE, aLat, aLon } from './geo.js';
 import { pedir as traer } from './pedir.js';
+import { ENSANCHE } from './calle.js';
 import { visor } from './relieve.js';
 import { PROGRAMAS, TROZOS } from './sombreadores.js';
-import { ENSANCHE, LADO, afinar, naturalEn, repartir } from './suelo.js';
+import { LADO, afinar, naturalEn, repartir } from './suelo.js';
 
 export { repartir };
 
@@ -36,12 +37,12 @@ void main(){
   float k=borde(a.xz)*(1.-nm.w);vec3 w=a;w.y=mix(b.x+.0008,a.y,k);
   // La calzada se dibuja un tercio más ancha que la medida, y de lejos nunca baja de unos puntos de pantalla: se lee
   // igual que las calles pintadas y sin serrucho.
-  if(nm.z>.5)w.xz+=nm.xy*max(b.w*.00035,length(w-uOjo)*uAncho-b.w*.001);
+  if(nm.z>.5)w.xz+=nm.xy*max(b.w*${(ENSANCHE / 1000).toFixed(6)},length(w-uOjo)*uAncho-b.w*.001);
   p=w;q=vec4(b.y,b.z,b.w,g.w);m=g.xyz;
   gl_Position=uV*vec4(w,1.);}`,
 `__COLOR__
-in vec3 p;in vec4 q;flat in vec3 m;uniform vec4 uVen;out vec4 o;
-float raya(float d,float ancho){float px=fwidth(d)+1e-5;return clamp((ancho-d)/px+.5,0.,1.)*min(1.,ancho*2./px);}
+in vec3 p;in vec4 q;flat in vec3 m;uniform vec4 uVen;out vec4 o;uniform sampler2DArray tFotos;uniform float uFotos;
+__VIA__
 void main(){
   vec2 u=(p.xz-uVen.xy)/uVen.z;if(max(abs(u.x-.5),abs(u.y-.5))>.485)discard;
   vec3 v=p-uOjo;float ds=length(v);
@@ -50,20 +51,13 @@ void main(){
   // verticales se pintan siempre: ahí el sentido de la normal es ruido y salían punteadas.
   if(m.x>1.5&&m.x<2.5&&abs(n.y)>.08&&dot(n.y<0.?-n:n,v)>0.)discard;
   if(dot(n,v)>0.)n=-n;
-  float grano=N(p.xz*90.),mancha=N(p.xz*14.+3.),so=texture(tSombra,uvR(p.xz)).r,k=m.x,ciudad=texture(tFormas,uvR(p.xz)).a;
+  float grano=N(p.xz*90.),mancha=N(p.xz*14.+3.),so=texture(tSombra,uvR(p.xz)).r*viaNube(p),k=m.x,ciudad=texture(tFormas,uvR(p.xz)).a;
   float lat=q.x,largo=q.y*1000.,hw=q.z,t=q.w;
   vec3 pasto=mix(vec3(.130,.225,.085),vec3(.250,.325,.130),mancha)*(.74+.52*grano),b;
   if(k<1.5){
-    b=vec3(.235,.242,.262)*(.88+.24*grano);
-    float blanca=raya(abs(abs(lat)-(hw-.35)),.16);
-    // Carriles según el ancho: en un solo sentido se separan con línea cortada; en doble, amarilla doble al centro.
-    float nc=max(1.,floor(2.*hw/3.4+.3)),paso=2.*hw/nc,u=mod(lat+hw,paso),guion=step(fract(largo/9.),.45);
-    float carril=nc>1.5&&abs(lat)<hw-.5*paso?raya(min(u,paso-u),.13)*guion:0.;
-    float eje=m.y>.5?carril:raya(abs(abs(lat)-.22),.11);
-    if(m.y<.5&&nc>3.5&&abs(lat)>.6)b=mix(b,vec3(.82,.83,.80),carril*.9);
-    b=mix(b,vec3(.82,.83,.80),max(blanca,m.y>.5?eje:0.)*.92);
-    if(m.y<.5)b=mix(b,vec3(.95,.70,.08),eje*.95*(1.-.6*smoothstep(1.,3.,ds)));
-    if(abs(lat)>hw)b=vec3(.56,.54,.49)*(.86+.28*grano);
+    // La misma función de la calle pintada (vias3d-glsl.js). t: 1 en la punta que sigue pintada, sin líneas en el cruce.
+    float px=fwidth(lat)+1e-4,filo=hw-abs(lat),libre=1.-smoothstep(.5,.6,t);
+    b=viaColor(p.xz,ds,lat,hw,px,filo,px,m.y,step(fract(largo/9.),.45),libre,libre,max(clamp(filo/px+.5,0.,1.),1.-libre),step(m.z,2.5));
   }
   else if(k<2.5){
     // Corte: tierra con vetas de roca; el borde de arriba se funde con el pasto.
@@ -75,17 +69,14 @@ void main(){
   else if(k<4.5)b=vec3(.56,.55,.51)*(.84+.3*grano);
   else if(k<5.5)b=vec3(.74,.73,.69)*(.9+.2*grano);
   else b=vec3(.012,.012,.016);
-  // De lejos las principales pasan a una línea clara, como la que sigue más allá de la ventana (lejos.png).
-  if(k<1.5&&m.z<2.5)b=mix(b,vec3(.80,.74,.60),smoothstep(3.,9.,ds)*.85);
   float l=max(dot(n,uLuz)*.8+.2,0.)*so;
   vec3 c=b*(uLuzColor*l+uAmbiente*(.62+.38*n.y));
-  // De noche, la misma luz que ya tiene la calle pintada: según cuánta ciudad haya alrededor.
-  if(k<1.5)c+=uNoche*vec3(1.,.62,.27)*(.10+.24*smoothstep(.03,.22,ciudad))*(.7+.6*grano);
+  if(k<1.5)c=viaLuz(b,p.xz,ds,so,m.z<2.5?1.:m.z<4.5?.6:.32);
   else c+=uNoche*vec3(1.,.50,.19)*smoothstep(.02,.32,ciudad)*.07;
   if(k>5.5){c=b+uNoche*vec3(.05,.03,.01);}
-  c=pintaLluvia(c,p.xz,.50+.42*n.y,.55);c+=destello(p.xz,26.)*.5;
+  c=pintaLluvia(c,p.xz,k<1.5?.92:.50+.42*n.y,.55);c+=destello(p.xz,26.)*.5;
   o=vec4(fin(neblina(c,v/ds,ds)),1.);}`];
-PROGRAMAS.v3d[1] = PROGRAMAS.v3d[1].replace('__COLOR__', `${TROZOS.COLOR}${TROZOS.PINTA_LLUVIA}`);
+PROGRAMAS.v3d[1] = PROGRAMAS.v3d[1].replace('__COLOR__', `${TROZOS.COLOR}${TROZOS.PINTA_LLUVIA}`).replace('__VIA__', TROZOS.VIA);
 // Cuánto se movió el suelo, visto desde arriba: lo leen los árboles, los edificios y el río.
 PROGRAMAS.v3dAlza = [`uniform vec4 uVen;in vec2 a;in vec4 b;out float d;
 void main(){vec2 q=vec2(${v(RELIEVE.x0)},${v(RELIEVE.z0)})+a*vec2(${v(RELIEVE.ancho)},${v(RELIEVE.alto)});d=b.y;gl_Position=vec4((q-uVen.xy)/uVen.z*2.-1.,0.,1.);}`,
@@ -103,16 +94,17 @@ export function leerCuadro(bytes, indice, clave) {
     tira.push({
       x: RELIEVE.x0 + ((d.getUint16(o, true) / 65535) * (cx + 2 * g) - g + col * cx) / 1000,
       z: RELIEVE.z0 + ((d.getUint16(o + 2, true) / 65535) * (cz + 2 * g) - g + fila * cz) / 1000,
+      sigue: d.getUint8(o + 10) === 255, // solo en las puntas: ahí no hay intersección y las líneas no se cortan
       y: d.getUint16(o + 4, true) / 16, w: d.getUint8(o + 6) / 4, izq: d.getInt8(o + 7) / 1000, der: d.getInt8(o + 8) / 1000, f,
     });
   }
   return tiras;
 }
 
-/** Las secciones de una tira: cada `paso` km y además justo donde empieza o termina cada puente. */
-function seccionesDe(tira, paso, tramos) {
+/** Las secciones de una tira: cada `paso` km y además en los `cortes` (km desde el comienzo): puentes y puntas. */
+function seccionesDe(tira, paso, cortes) {
   const p = repartir(tira, paso);
-  for (const { s0 } of tramos?.slice(1) ?? []) {
+  for (const s0 of cortes) {
     const i = p.findIndex((q) => q.s > s0 - 0.0005); if (i <= 0 || Math.abs(p[i].s - s0) < 0.0006) continue;
     const [a, b] = [p[i - 1], p[i]]; const t = (s0 - a.s) / (b.s - a.s); const q = { ...a, s: s0, f: a.f & ~PILA };
     for (const c of ['x', 'z', 'y', 'w', 'izq', 'der', 'nx', 'nz']) q[c] = a[c] + (b[c] - a[c]) * t;
@@ -127,7 +119,7 @@ function seccionesDe(tira, paso, tramos) {
  * franja sin árboles. suelo(x, z): altura del suelo ya afinado; malla(x, z): la de la malla gruesa; natural(x, z): la del terreno
  * sin la vía. tramos(tira): ver tramosDe; dentro(x, z): si ese punto es de esta parcela; libre(x, z, tira): si cabe una columna.
  */
-export function armar(tiras, bocas, { paso, berma, clases = 6, suelo, malla = suelo, natural = suelo, tramos = () => null, dentro = () => true, libre = () => true }) {
+export function armar(tiras, bocas, { paso, berma, clases = 6, suelo, malla = suelo, natural = suelo, tramos = () => null, sueltas = () => 0, dentro = () => true, libre = () => true }) {
   const partes = { corte: [], resto: [], borra: [], sombra: [], limpia: [] };
   const punto = (arr, q, kind, o = {}) => arr.push(q[0], q[1], q[2], o.g ?? q[1], o.u ?? 0, o.s ?? 0, o.hw ?? 0, kind, o.via ?? 0, o.hondo ?? 0, o.t ?? 0, o.lat?.[0] ?? 0, o.lat?.[1] ?? 0, o.ancha ? 1 : 0, 0);
   // Cuatro esquinas: a y b en una sección, c y d en la siguiente.
@@ -146,12 +138,22 @@ export function armar(tiras, bocas, { paso, berma, clases = 6, suelo, malla = su
   };
 
   for (const tira of tiras) {
-    const lista = tramos(tira); const p = seccionesDe(tira, paso, lista); let r = 0;
+    const lista = tramos(tira); let r = 0;
+    // Una punta que sigue como calle pintada: en la intersección no van líneas ni berma.
+    const libres = []; const cortes = lista?.slice(1).map((t) => t.s0) ?? []; const suelta = sueltas(tira);
+    if (suelta) {
+      let L = 0; for (let i = 0; i + 1 < tira.length; i += 1) L += Math.hypot(tira[i + 1].x - tira[i].x, tira[i + 1].z - tira[i].z);
+      for (const [bit, q, s, a] of [[1, tira[0], 0, 1], [2, tira.at(-1), L, -1]]) {
+        const l = (q.w * 0.5 * (1 + ENSANCHE) + 2.5) / 1000; if (!(suelta & bit) || q.sigue || l > L * 0.4) continue;
+        cortes.push(s + a * (l - 0.0008), s + a * l); libres.push([Math.min(s, s + a * (l - 0.0006)), Math.max(s, s + a * (l - 0.0006))]);
+      }
+    }
+    const p = seccionesDe(tira, paso, cortes);
     const secciones = p.map((q) => {
       const clase = Math.min(clases - 1, q.f >> 5); const hw = q.w / 2; const bm = Math.max(0.7, berma[clase] ?? 0);
       const alza = (6 - clase) * 0.04; // metros: la vía mayor queda encima donde dos se pisan
       const en = (lado, d, pend, baja = 0) => [q.x + (q.nx * lado * d) / 1000, (q.y + alza + pend * Math.min(d, hw + bm)) * M - baja, q.z + (q.nz * lado * d) / 1000];
-      const S = { q, hw, bm, clase, via: q.f & UNVIA ? 1 : 0, centro: [q.x, (q.y + alza) * M, q.z], lados: [] };
+      const S = { q, hw, bm, clase, libre: libres.some(([a, b]) => q.s >= a && q.s <= b) ? 1 : 0, via: q.f & UNVIA ? 1 : 0, centro: [q.x, (q.y + alza) * M, q.z], lados: [] };
       for (const [lado, pend] of [[-1, q.izq], [1, q.der]]) {
         const orilla = en(lado, hw + bm, pend); const fuera = (m) => [q.x + (q.nx * lado * m) / 1000, q.z + (q.nz * lado * m) / 1000];
         // El borde de la banca baja hasta el suelo que se dibuja: medio metro casi siempre, un muro donde dos vías van pegadas.
@@ -170,7 +172,7 @@ export function armar(tiras, bocas, { paso, berma, clases = 6, suelo, malla = su
       const A = secciones[i]; const B = secciones[i + 1]; if (!dentro((A.q.x + B.q.x) / 2, (A.q.z + B.q.z) / 2)) continue;
       const modo = modoDe((A.q.s + B.q.s) / 2, A.q.f); if (modo === TUNEL) continue;
       const puente = modo === PUENTE;
-      const de = (S, L, q, extra = {}) => ({ g: gm(q), s: S.q.s, hw: S.hw, via: S.via, hondo: S.clase, lat: [S.q.nx * L, S.q.nz * L], ...extra });
+      const de = (S, L, q, extra = {}) => ({ g: gm(q), s: S.q.s, hw: S.hw, via: S.via, hondo: S.clase, t: S.libre, lat: [S.q.nx * L, S.q.nz * L], ...extra });
       for (const [a, b] of [[A.lados[0], B.lados[0]], [A.lados[1], B.lados[1]]]) {
         const l = a.lado; const [ca, cb] = [A.centro, B.centro];
         cara(partes.corte, ca, a.orilla, cb, b.orilla, CALZADA, de(A, l, ca), de(A, l, a.orilla, { u: l * (A.hw + A.bm), ancha: true }), de(B, l, cb), de(B, l, b.orilla, { u: l * (B.hw + B.bm), ancha: true }));
@@ -360,7 +362,7 @@ export function crearVias3d(g, base, cancelar, terreno) {
     const f = afinar(mapa, salto, p.ci, p.cj, tiras, indice.berma);
     Object.assign(p, { hecha: true, salto, mapa, paso, centro: [x0 + lx / 2, 3, z0 + lz / 2], radio: Math.hypot(lx, lz) / 2 + 2.6 });
     if (!f) return;
-    const b = armar(tiras, bocas, { paso, berma: indice.berma, suelo: f.en, malla: (x, z) => terreno.enMalla(x, z), natural: (x, z) => naturalEn(mapa, x, z), tramos: f.tramos, dentro, libre });
+    const b = armar(tiras, bocas, { paso, berma: indice.berma, suelo: f.en, malla: (x, z) => terreno.enMalla(x, z), natural: (x, z) => naturalEn(mapa, x, z), tramos: f.tramos, sueltas: f.sueltas, dentro, libre });
     if (f.indices.length) {
       const [vb, ib] = [g.buffer(f.vertices), g.buffer(f.indices, gl.ELEMENT_ARRAY_BUFFER)];
       p.suelo = { v: g.malla([[0, vb, 2, gl.FLOAT, false, 28, 0], [1, vb, 4, gl.FLOAT, false, 28, 8], [2, vb, 1, gl.FLOAT, false, 28, 24]], ib), b: [vb, ib], n: f.indices.length };

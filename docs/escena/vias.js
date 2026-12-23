@@ -2,8 +2,8 @@
 // El suelo las lee desde ahí, así quedan pegadas al relieve y no pelean con él.
 import { RELIEVE, aX, aZ } from './geo.js';
 import { pedir as traer } from './pedir.js';
+import { mallaDe } from './calle.js';
 
-const BYTES = 10;
 const A_LA_VEZ = 6;
 const REPOSO_MS = 5000; // lo que descansa un cuadro que falló antes de volver a pedirlo
 export const AMPLIA = 4; // la segunda ventana cubre cuatro veces el lado de la primera
@@ -12,7 +12,6 @@ export const AMPLIA = 4; // la segunda ventana cubre cuatro veces el lado de la 
 export const ladoFino = (dist) => Math.min(6, Math.max(1.5, 1.5 * 2 ** Math.round(Math.log2(Math.max(0.1, dist) / 1.5))));
 
 export function crearVias(g, base, cancelar) {
-  const { gl } = g;
   const tira = g.buffer(new Float32Array([0, -1, 1, -1, 0, 1, 1, 1]));
   let cuadros = null;
   let pidiendo = 0;
@@ -45,10 +44,8 @@ export function crearVias(g, base, cancelar) {
     try {
       const datos = new Uint8Array(await traer(`${base}vias/${c.clave}.bin`, { signal: cancelar }));
       if (cancelar.aborted) return;
-      c.n = Math.floor(datos.length / BYTES);
       c.datos = datos; // los árboles la usan para no nacer sobre la calzada
-      const b = g.buffer(datos);
-      c.v = g.malla([[0, tira, 2], [1, b, 4, gl.UNSIGNED_SHORT, true, BYTES, 0, 1], [2, b, 1, gl.UNSIGNED_BYTE, false, BYTES, 8, 1]]);
+      ({ n: c.n, v: c.v } = mallaDe(g, tira, datos));
       c.estado = 'listo';
       version += 1;
     } catch (e) { c.estado = 'falla'; c.otraVez = e.status === 404 ? Infinity : performance.now() + REPOSO_MS; } finally { pidiendo -= 1; }

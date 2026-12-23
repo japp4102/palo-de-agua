@@ -7,6 +7,7 @@ import { crearMetro } from '../docs/metro.js';
 import { RIEL_TRAM, cotaTablero, muestras, rectos } from '../docs/escena/metro.js';
 import { crearTerreno } from '../docs/escena/relieve.js';
 import { EXAGERACION, aX, aZ } from '../docs/escena/geo.js';
+import { BYTES, mediaDe, tramoDe } from '../docs/escena/calle.js';
 import { leerRio } from '../docs/escena/rio.js';
 
 const geo = new URL('../docs/geo/', import.meta.url);
@@ -122,7 +123,7 @@ function enCalle([x, z]) { // cuánto se mete en la calzada, en metros (positivo
   const clave = `${j}_${i}`;
   if (!calles.has(clave)) {
     const u = new URL(`vias/${clave}.bin`, geo); const r = [];
-    if (existsSync(u)) { const b = readFileSync(u); for (let n = 0; n + 10 <= b.length; n += 10) r.push([0, 2, 4, 6].map((o, k) => (b.readUInt16LE(n + o) / 65535) * (k % 2 ? 0.63 * 111200 : 0.72 * 110600)).concat([3.2, 5, 7.5][(b[n + 8] - 1) % 3] ?? 3.2)); }
+    if (existsSync(u)) { const b = readFileSync(u); const d = new DataView(b.buffer, b.byteOffset, b.byteLength); for (let n = 0; n + BYTES <= b.length; n += BYTES) { const t = tramoDe(d, n); r.push([(t.ax - aX(-75.92)) * 1000, (t.az - aZ(6.62)) * 1000, (t.bx - aX(-75.92)) * 1000, (t.bz - aZ(6.62)) * 1000, mediaDe(t.clase, t.ancho).calzada]); } }
     calles.set(clave, r);
   }
   let m = -1e9;

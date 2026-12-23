@@ -5,6 +5,7 @@ import { inflateSync } from 'node:zlib';
 import { crearArboles, dosel, indexar, mallas } from '../docs/escena/arboles.js';
 import { CAJA_VALLE, CIUDAD, CUADROS, ESPECIES, FLOTANTES, TAMANOS, aguaDe, crearOcupado, crearSiembra, crearVerdor, crece, ensancha, sembrar } from '../docs/escena/siembra.js';
 import { rielesDe } from '../docs/escena/metro.js';
+import { BYTES, mediaDe, tramoDe } from '../docs/escena/calle.js';
 import { crearMetro } from '../docs/metro.js';
 import { NIVELES } from '../docs/escena/calidad.js';
 import { RELIEVE, aLat, aLon, aX, aZ } from '../docs/escena/geo.js';
@@ -86,8 +87,7 @@ for (const [nombre, { arboles, casas, vias }] of Object.entries(listos)) {
     assert.ok(arboles.length > 400, `${arboles.length}`);
     assert.equal(encima(arboles, casas), 0, 'techos');
     assert.equal(encima(arboles, [canchas]), 0, 'canchas');
-    const media = [0.0032, 0.005, 0.0075, 0.009];
-    const calles = [...vias, riel].flatMap(registros).map(([a, b, c, d, k]) => [X(a), Z(b), X(c), Z(d), media[k]]);
+    const calles = [...vias, riel].flatMap((b) => { const d = new DataView(b.buffer, b.byteOffset, b.byteLength); return Array.from({ length: b.length / BYTES }, (_, i) => { const t = tramoDe(d, i * BYTES); return [t.ax, t.az, t.bx, t.bz, mediaDe(t.clase, t.ancho).calzada / 1000]; }); });
     const pisan = arboles.filter((t) => calles.some(([ax, az, bx, bz, ancho]) => { if (t.x < Math.min(ax, bx) - ancho || t.x > Math.max(ax, bx) + ancho) return false; const [dx, dz] = [bx - ax, bz - az]; const u = Math.max(0, Math.min(1, ((t.x - ax) * dx + (t.z - az) * dz) / (dx * dx + dz * dz || 1e-12))); return Math.hypot(t.x - ax - dx * u, t.z - az - dz * u) < ancho; }));
     assert.equal(pisan.length, 0, 'calzadas y rieles');
     assert.equal(arboles.filter((t) => agua(t.x, t.z)).length, 0, 'agua');
@@ -173,7 +173,7 @@ test('árboles: marcar por tajadas da lo mismo que de una vez, y dice qué bloqu
   const [cx, cz] = cuadroDe(...SITIOS['El Poblado']); const casas = bin('edificios', cx, cz); const vias = bin('vias', cx >> 1, cz >> 1);
   const [a, b] = [crearOcupado(cx, cz), crearOcupado(cx, cz)];
   assert.equal(a.cajas(casas), 0); assert.equal(a.tramos(vias), 0);
-  for (const [como, d] of [['cajas', casas], ['tramos', vias]]) { let i = 0; let n = 0; do { i = b[como](d, i, 70); n += 1; } while (i); assert.equal(n, Math.ceil(d.length / 10 / 70)); }
+  for (const [como, d] of [['cajas', casas], ['tramos', vias]]) { let i = 0; let n = 0; do { i = b[como](d, i, 70); n += 1; } while (i); assert.equal(n, Math.ceil(d.length / (como === 'cajas' ? 10 : BYTES) / 70)); }
   assert.deepEqual(a.m, b.m);
   a.tocado.fill(0); a.cajas(casas); assert.ok(a.tocado.every((v) => !v), 'lo que ya estaba marcado no obliga a sembrar otra vez');
   a.cajas(bin('edificios', cx + 1, cz)); const n = a.tocado.reduce((s, v) => s + v, 0); assert.ok(n > 0 && n <= 16, `el vecino solo cambia el borde: ${n}`);

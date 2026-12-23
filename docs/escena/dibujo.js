@@ -6,7 +6,7 @@ import { alturasDe, mallaRelieve, visor } from './relieve.js';
 import { crearArboles, dosel } from './arboles.js';
 import { limitar, suave } from './geo.js';
 
-const U = { alto: 0, calles: 1, ruido: 2, campo: 3, formas: 4, sombra: 5, vapor: 6, nube: 7, fina: 8, amplia: 9, fotos: 10, verde: 11, valle: 12, dosel: 13 };
+const U = { alto: 0, calles: 1, ruido: 2, campo: 3, formas: 4, sombra: 5, vapor: 6, nube: 7, fina: 8, amplia: 9, fotos: 10, verde: 11, valle: 12, dosel: 13, linea: 14 };
 const LADO_VAPOR = 64;
 const mezcla = (a, b, t) => a.map((v, i) => v + (b[i] - v) * t);
 
@@ -76,6 +76,7 @@ export function crearDibujo(g, terreno) {
   g.textura(U.nube, vacia(false));
   g.textura(U.fina, vacia(false));
   g.textura(U.amplia, vacia(false));
+  g.textura(U.linea, vacia(false));
   g.textura(U.verde, vacia(true));
   g.textura(U.valle, vacia(true));
   g.textura(U.dosel, vacia(false));
@@ -86,6 +87,7 @@ export function crearDibujo(g, terreno) {
   let cuadrosCasas = null;
   let grados = 0;
   let ventanas = null; // [{x0, z0, lado, t, d}] fina y amplia
+  let trazo = null; // el trazo exacto de la ventana fina: {t, z, d}
 
   const azar = (n, k) => { let s = 11; return new Float32Array(Array.from({ length: n * k }, () => (s = (s * 16807) % 2147483647) / 2147483647)); };
 
@@ -123,6 +125,7 @@ export function crearDibujo(g, terreno) {
     const px = e.nivel.vias;
     if (ventanas?.[0].px !== px) {
       ventanas?.forEach((v) => { g.soltar('Framebuffer', v.d); g.soltar('Texture', v.t); });
+      if (trazo) { g.soltar('Framebuffer', trazo.d); g.soltar('Texture', trazo.t); g.soltar('Texture', trazo.z); }
       ventanas = [U.fina, U.amplia].map((unidad) => {
         const t = g.textura(unidad, () => gl.texStorage2D(gl.TEXTURE_2D, Math.floor(Math.log2(px)) + 1, gl.RGBA8, px, px));
         gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
@@ -130,6 +133,10 @@ export function crearDibujo(g, terreno) {
         if (an) gl.texParameterf(gl.TEXTURE_2D, an.TEXTURE_MAX_ANISOTROPY_EXT, 8);
         return { unidad, px, t, d: g.destino(t), clave: '' };
       });
+      const z = g.nuevo('Texture'); gl.bindTexture(gl.TEXTURE_2D, z); gl.texStorage2D(gl.TEXTURE_2D, 1, gl.DEPTH_COMPONENT16, px, px); // decide cuál calle manda donde dos se pisan
+      const t = g.textura(U.linea, () => gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGB10_A2, px, px)); const d = g.destino(t);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.TEXTURE_2D, z, 0); gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      trazo = { t, z, d, hay: false };
     }
     const { foco, ojo } = e.vista;
     const dx = foco[0] - ojo[0]; const dz = foco[2] - ojo[2]; const l = Math.hypot(dx, dz) || 1;
@@ -154,7 +161,21 @@ export function crearDibujo(g, terreno) {
       gl.clear(gl.COLOR_BUFFER_BIT);
       const u = programa('via');
       gl.uniform4f(u.uVentana, x0, z0, lado, px);
-      for (const c of riel?.n ? [...lista, riel] : lista) { gl.bindVertexArray(c.v); gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, c.n); }
+      const calles = () => { for (const c of riel?.n ? [...lista, riel] : lista) { gl.bindVertexArray(c.v); gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, c.n); } };
+      calles();
+      if (!i) {
+        // El trazo exacto solo de cerca: con puntos de más de 1,5 m las líneas no se leerían.
+        trazo.hay = lado / px < 0.0016;
+        if (trazo.hay) {
+          gl.activeTexture(gl.TEXTURE0 + U.linea); gl.bindTexture(gl.TEXTURE_2D, null); gl.bindFramebuffer(gl.FRAMEBUFFER, trazo.d);
+          gl.clearDepth(1); gl.depthMask(true); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+          gl.uniform4f(programa('trazo').uVentana, x0, z0, lado, px);
+          gl.colorMask(true, false, false, false); calles(); // el borde: la unión de todas
+          gl.colorMask(false, true, true, true); gl.disable(gl.BLEND); gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LESS); calles();
+          gl.colorMask(true, true, true, true); gl.disable(gl.DEPTH_TEST);
+          gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.bindTexture(gl.TEXTURE_2D, trazo.t); gl.activeTexture(gl.TEXTURE0 + v.unidad);
+        }
+      }
       gl.blendEquation(gl.FUNC_ADD);
       gl.disable(gl.BLEND);
       gl.bindFramebuffer(gl.FRAMEBUFFER, null);
@@ -344,6 +365,7 @@ export function crearDibujo(g, terreno) {
       const suelo = programa('relieve', e);
       gl.uniform3f(suelo.uVerde, grados & 1, grados & 2 ? 1 : 0, Math.max(0.001, n.arboles.alcance * (bosque?.lleno ?? 0)));
       ventanas?.forEach((v, i) => gl.uniform4f(suelo[i ? 'uAmplia' : 'uFina'], v.x0 ?? 0, v.z0 ?? 0, v.lado || 1, conVias && v.clave ? 1 : 0));
+      gl.uniform1f(suelo.uLinea, trazo?.hay ? 1 : 0);
       // La malla gruesa no trae estos dos datos: altura de la textura (-1) y nada movido.
       gl.vertexAttrib4f(1, -1, 0, 0, 0); gl.vertexAttrib4f(2, 0, 0, 0, 0);
       gl.bindVertexArray(malla.v);

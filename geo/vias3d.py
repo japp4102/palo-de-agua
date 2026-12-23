@@ -66,6 +66,7 @@ INVIAS = json.loads((Path(__file__).with_name("criterios-invias.json")).read_tex
 # En la ciudad la calle pintada ya se ve bien: ahí no va malla 3D (salvo troncales, puentes y túneles). Fracción
 # construida alrededor desde la que un punto cuenta como ciudad.
 URBANO = .25
+SIGUE = 255                                          # en el talud izquierdo de una punta (el tope es 96): no hay intersección
 PRIMERO, PUENTE, TUNEL, PILA, UNVIA = 1, 2, 4, 8, 16     # la clase va en los 3 bits altos
 
 
@@ -639,19 +640,38 @@ def poner_pilas(f, ocupado):
     return mayor
 
 
-def sobra_en_ciudad(f, construido):
-    """Puntos cuya calzada no aporta nada sobre la pintada, y que en un cruce urbano quedaba peor: dentro de la ciudad,
-    todo lo que no es troncal ni puente ni túnel."""
-    p, s = f["p"], f["s"]
+HASTA_CRUCE, HUECO_CORTO = 300.0, 150.0              # m: lo más que se alarga una punta y el hueco de calle pintada que no vale la pena
+
+
+def sobra_en_ciudad(f, construido, cruce):
+    """Puntos cuya calzada no aporta nada sobre la pintada: dentro de la ciudad, todo lo que no es troncal ni puente ni túnel.
+    Lo que sí va se alarga hasta la siguiente intersección (cruce: por punto), para que la vía en 3D no termine a mitad de cuadra."""
+    p, s, n = f["p"], f["s"], len(f["s"])
     sobra = construido(p[:, 0], p[:, 1]) >= URBANO
     sobra &= ((f["flags"] & (PUENTE | TUNEL)) == 0) & ((f["flags"] >> 5) > 1)
-    # alrededor de lo que sí va se dejan 30 m para que el paso a la calle pintada sea suave
-    va = s[~sobra]
-    if len(va):
-        k = np.searchsorted(va, s)
-        cerca = np.minimum(np.abs(s - va[np.minimum(k, len(va) - 1)]), np.abs(s - va[np.maximum(k - 1, 0)]))
-        sobra &= cerca > 30
-    return sobra
+    va = ~sobra
+    for paso in (1, -1):
+        fin = n - 1 if paso > 0 else 0
+        for k in np.flatnonzero(~sobra):
+            if k == fin or not sobra[k + paso]:
+                continue
+            j = k + paso
+            while j != fin and not (cruce[j] and abs(s[j] - s[k]) >= 15) and abs(s[j] - s[k]) < HASTA_CRUCE:
+                j += paso
+            if not (cruce[j] or j == fin):               # sin intersección cerca: los 30 m de siempre
+                j = k + paso
+                while j != fin and abs(s[j] - s[k]) < 30:
+                    j += paso
+            va[min(j, k):max(j, k) + 1] = True
+    k = 0
+    while k < n:
+        j = k
+        while j < n and va[j] == va[k]:
+            j += 1
+        if not va[k] and k and j < n and s[j] - s[k - 1] < HUECO_CORTO:
+            va[k:j] = True
+        k = j
+    return ~va
 
 
 def adelgazar(f, nudos):
@@ -703,7 +723,7 @@ def escribir(red, perfiles):
         p = f["p"][g]
         dentro = (p[:, 0] >= 0) & (p[:, 0] <= ANCHO_M) & (p[:, 1] >= 0) & (p[:, 1] <= ALTO_M)
         m = (p[1:] + p[:-1]) / 2
-        clave = [(int(min(NC - 1, b // cz)), int(min(NC - 1, a // cx))) if dentro[i] and dentro[i + 1] and not (f["sobra"][g[i]] and f["sobra"][g[i + 1]]) else None
+        clave = [(int(min(NC - 1, b // cz)), int(min(NC - 1, a // cx))) if dentro[i] and dentro[i + 1] and not (f["sobra"][g[i]] or f["sobra"][g[i + 1]]) else None
                  for i, (a, b) in enumerate(m)]
         i = 0
         while i < len(clave):
@@ -722,9 +742,16 @@ def escribir(red, perfiles):
                 r["i"] = np.round(f["izq"][k] * 1000)
                 r["d"] = np.round(f["der"][k] * 1000)
                 r["f"] = f["flags"][k]
+                if not f["cruce"][k[0]]:                     # si ahí sigue pintada, no hay intersección: las líneas no se cortan
+                    r["di"][0] = SIGUE
+                if not f["cruce"][k[-1]]:
+                    r["di"][-1] = SIGUE
                 r["f"][0] |= PRIMERO
                 for (nd, nh), (dist, dh) in zip((("di", "hi"), ("dd", "hd")), f["tal"]):
-                    r[nd] = np.round(dist[k] * 4)
+                    if nd == "di":
+                        r[nd] = np.where(r[nd] == SIGUE, SIGUE, np.round(dist[k] * 4))
+                    else:
+                        r[nd] = np.round(dist[k] * 4)
                     r[nh] = np.clip(np.round(dh[k] * 2), -127, 127)
                 cuadros[(z, x)].append(r.tobytes())
                 for n_ in range(len(k) - 1):                     # km y vías que de verdad quedan en los .bin
@@ -946,8 +973,15 @@ def principal():
         for p, h, v in zip(f["p"], f["y"], f["idx"]):
             celdas[(int(p[0] // 20), int(p[1] // 20))].append((p, h, v))
     calles, agua, construido = obstaculos(fuentes, perfiles)
+    import calles_pintadas
+    import escena_datos
+    escena_datos.FUENTES = fuentes
+    vistas = escena_datos.vistas_de_calle()
+    grado = calles_pintadas.grados({**todas, **vistas})
+    nodo = {v: n for n, v in red.nudo.items()}
     for f in perfiles:
-        f["sobra"] = sobra_en_ciudad(f, construido)
+        f["cruce"] = np.array([grado.get(nodo.get(int(v)), 0) >= 3 for v in f["idx"]])
+        f["sobra"] = sobra_en_ciudad(f, construido, f["cruce"])
 
     def ocupado(p, h, v):
         c = (int(p[0] // 20), int(p[1] // 20))
@@ -959,6 +993,7 @@ def principal():
     print(f"vano más largo entre pilas: {vano:.0f} m")
 
     pesos, puntos, km_bin, escritas = escribir(red, perfiles)
+    calles_pintadas.escribir(REPO / "docs" / "geo", vistas, sys.modules[__name__], red, perfiles)
     bocas, lista = obras(perfiles)
     indice = {
         "version": 1, "nx": NC, "nz": NC, "bytes": BYTES, "margen": MARGEN,

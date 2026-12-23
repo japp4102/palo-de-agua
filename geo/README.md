@@ -64,6 +64,10 @@ necesita el recorte de `_fuentes-worldcover/` (worldcover.py).
 
 `calles.png` y `vias/` no pintan los túneles de más de 200 m: van por dentro del cerro.
 
+`vias/*.bin` lo escribe `calles_pintadas.py` (registros de 12 bytes: puntas, clase con marcas, ancho y parte fina). `vias3d.py` lo
+vuelve a escribir al final, porque ahí se sabe qué tramos van también en 3D y con qué planta: hay que correrlo después de
+`escena_datos.py`. El ancho sale de `width` o de los carriles de OpenStreetMap, con las mismas reglas de la vía en 3D.
+
 ## De dónde salen los árboles
 
 `verde.png` cubre toda la caja, con un punto cada 74 m; `verde_valle.png` cubre el Valle de Aburrá, con uno cada 18,5 m. Las dos

@@ -161,6 +161,15 @@ def en_la_montana(e):
     return sum(math.hypot((b["lon"] - a["lon"]) * KX, (b["lat"] - a["lat"]) * KZ) for a, b in zip(g, g[1:])) > 200
 
 
+def vistas_de_calle():
+    """Las vías que se pintan: id -> elemento de OpenStreetMap."""
+    vistas = {}
+    for a in ("calles.json", "occidente/calles-1.json", "occidente/calles-2.json"):
+        for e in json.load(open(FUENTES / "_fuentes-osm" / a, encoding="utf8"))["elements"]:
+            vistas[e["id"]] = e
+    return {i: e for i, e in vistas.items() if not en_la_montana(e)}
+
+
 def calles():
     """Textura de dos canales. Rojo: 255 vias principales, 185 secundarias, 105 resto. Verde: agua. Azul: hacia donde corre (0 a 255 = una vuelta; 0 = sin rumbo). Norte arriba, misma caja."""
     S = 2680
@@ -168,11 +177,7 @@ def calles():
     im = Image.new("L", (S, Z))
     d = ImageDraw.Draw(im)
     m = []
-    vistas = {}
-    for a in ("calles.json", "occidente/calles-1.json", "occidente/calles-2.json"):
-        for e in json.load(open(FUENTES / "_fuentes-osm" / a, encoding="utf8"))["elements"]:
-            vistas[e["id"]] = e
-    vistas = {i: e for i, e in vistas.items() if not en_la_montana(e)}
+    vistas = vistas_de_calle()
     for e in vistas.values():
         t = e["tags"]["highway"]
         k = 2 if t.split("_")[0] in ("motorway", "trunk", "primary") else 1 if t in ("secondary", "tertiary") else 0
@@ -185,41 +190,11 @@ def calles():
 
 
 def vias(todas):
-    """Tramos de calle de 10 bytes: x0, z0, x1, z1 (u16 sobre toda la caja), clase (0 local, 1 secundaria, 2 principal), 0."""
-    W, H = (L1 - L0) * KX, (B1 - B0) * KZ
-    f = []
-    for e in todas:
-        t = e["tags"]["highway"]
-        if t in ("footway", "path", "steps", "cycleway", "proposed", "construction", "corridor"):
-            continue
-        k = 2 if t.split("_")[0] in ("motorway", "trunk", "primary") else 1 if t in ("secondary", "tertiary") else 0
-        p = [((q["lon"] - L0) * KX, (B1 - q["lat"]) * KZ) for q in e["geometry"] if q]
-        s = p[:1]
-        for i in range(1, len(p) - 1):          # quita puntos que no cambian la forma (menos de 1 m)
-            (ax, az), (bx, bz), (cx, cz) = s[-1], p[i], p[i + 1]
-            lado = math.hypot(cx - ax, cz - az)
-            if lado < 1e-6 or abs((cx - ax) * (az - bz) - (ax - bx) * (cz - az)) / lado > 1 or math.hypot(bx - ax, bz - az) > 400:
-                s.append(p[i])
-        s += p[-1:]
-        f += [(*a, *b, k) for a, b in zip(s, s[1:]) if a != b and all(0 <= v[0] <= W and 0 <= v[1] <= H for v in (a, b))]
-    F = np.array(f)
-    q = np.zeros(len(F), dtype=[("p", "<u2", 4), ("k", "u1"), ("_", "u1")])
-    q["p"] = np.round(F[:, :4] / [W, H, W, H] * 65535)
-    q["k"] = F[:, 4]
+    """Los tramos de docs/geo/vias (ver calles_pintadas.py; vias3d.py los vuelve a escribir con lo que va en 3D) y sus nombres."""
+    import calles_pintadas
+    import vias3d
     carpeta = SALIDA / "vias"
-    shutil.rmtree(carpeta, ignore_errors=True)
-    carpeta.mkdir(parents=True)
-    c = np.minimum(np.minimum(q["p"][:, :2], q["p"][:, 2:]).astype(int) * CUADROS // 65535, CUADROS - 1)
-    c2 = np.minimum(np.maximum(q["p"][:, :2], q["p"][:, 2:]).astype(int) * CUADROS // 65535, CUADROS - 1)
-    claves = []
-    for z in range(CUADROS):
-        for x in range(CUADROS):
-            i = (c[:, 0] <= x) & (c2[:, 0] >= x) & (c[:, 1] <= z) & (c2[:, 1] >= z)
-            if i.any():
-                (carpeta / f"{z}_{x}.bin").write_bytes(q[i].tobytes())
-                claves.append(f"{z}_{x}")
-    (carpeta / "indice.json").write_text(json.dumps({"nx": CUADROS, "nz": CUADROS, "cuadros": claves}, separators=(",", ":")), encoding="utf8")
-    print(f"vias: {len(q)} tramos en {len(claves)} cuadros")
+    calles_pintadas.escribir(SALIDA, {e["id"]: e for e in todas}, vias3d)
     # Nombres de las avenidas y calles principales, uno cada 700 m para que siempre haya alguno a la vista.
     nombres = {}
     for e in todas:

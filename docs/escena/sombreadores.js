@@ -2,7 +2,7 @@
 import { ORILLA, RELIEVE } from './geo.js';
 import { REGION } from './campo.js';
 import { CAJA_VALLE } from './siembra.js';
-import { V3D_ARBOL, V3D_SUELO, V3D_VERTICE } from './vias3d-glsl.js';
+import { P_TRAZO, P_VIA, V3D_ARBOL, V3D_CALLE, V3D_SUELO, V3D_VERTICE, VIA } from './vias3d-glsl.js';
 
 const f = (v) => v.toFixed(4);
 export const NUBE = Object.freeze({ base: 7.4, alto: 3.4 }); // altura ilustrativa: el satélite no la mide aquí
@@ -109,37 +109,20 @@ void main(){
   }
   o=vec4(fin(c),1.);}`],
 
-  via: [`in vec2 a;in vec4 b;in float g;uniform vec4 uVentana;out vec2 q;flat out vec3 m;
-void main(){
-  vec2 A=b.xy*vec2(${f(RELIEVE.ancho)},${f(RELIEVE.alto)})+vec2(${f(RELIEVE.x0)},${f(RELIEVE.z0)}),B=b.zw*vec2(${f(RELIEVE.ancho)},${f(RELIEVE.alto)})+vec2(${f(RELIEVE.x0)},${f(RELIEVE.z0)});
-  float px=uVentana.z/uVentana.w,largo=max(length(B-A),1e-5);vec2 e=(B-A)/largo,s=vec2(-e.y,e.x);
-  // Media calzada en km: 3,2 m la local, 5 m la secundaria y 7,5 m la principal. El andén suma 2 m por lado.
-  float r=g>2.5?.009:g>1.5?.0075:g>.5?.005:.0032,h=r+.002+px;
-  vec2 w=mix(A-e*h,B+e*h,a.x)+s*a.y*h;q=vec2(mix(-h,largo+h,a.x),a.y*h);m=vec3(r,largo,g);
-  vec2 c=(w-uVentana.xy)/uVentana.z*2.-1.;gl_Position=vec4(c,0.,1.);}`,
-    `in vec2 q;flat in vec3 m;uniform vec4 uVentana;out vec4 o;
-void main(){
-  float px=uVentana.z/uVentana.w,d=length(vec2(q.x-clamp(q.x,0.,m.y),q.y));
-  float calzada=clamp((m.x-d)/px+.5,0.,1.),anden=clamp((m.x+.002-d)/px+.5,0.,1.);
-  // Rojo: con andén. Verde: calzada. Azul: raya del centro. Alfa: importancia.
-  float raya=m.z>.5?clamp((.00045-abs(q.y))/px+.5,0.,1.)*step(.5,fract(q.x/.012))*step(px,.0022):0.;
-  o=vec4(anden,calzada,raya,calzada*(m.z>1.5?1.:m.z>.5?.6:.32));
-  // Clase 3: el balasto del tren. Quita el agua de debajo, sin calzada.
-  if(m.z>2.5)o=vec4(anden,0.,0.,0.);}`],
+  via: P_VIA,
+  trazo: P_TRAZO,
 
   relieve: [`${V3D_VERTICE}out vec3 p;out vec3 sube;void main(){vec2 q=vec2(${f(RELIEVE.x0)},${f(RELIEVE.z0)})+a*vec2(${f(RELIEVE.ancho)},${f(RELIEVE.alto)});float k=uV3d.w>.5?v3dBorde((q-uV3d.xy)/uV3d.z):0.;sube=vec3(b.zw,g)*k;p=vec3(q.x,(b.x<0.?altura(q):b.x)+b.y*k,q.y);gl_Position=uV*vec4(p,1.);}`,
     `${COLOR}${PINTA_LLUVIA}
 in vec3 p;in vec3 sube;out vec4 o;uniform sampler2D tFina,tAmplia,tVerde,tValle,tDosel;uniform vec4 uFina,uAmplia;uniform vec3 uVerde;uniform sampler2DArray tFotos;uniform float uFotos;
-${V3D_SUELO}
+${V3D_SUELO}${VIA}${V3D_CALLE}
 void main(){
   vec2 t=uvR(p.xz);vec4 g=texture(tFormas,t);vec3 n;n.xz=g.xy*2.-1.;n.y=sqrt(max(.02,1.-dot(n.xz,n.xz)));
   vec2 cae0=n.xz-sube.xy*n.y;n=normalize(vec3(cae0.x,n.y,cae0.y)); // donde el suelo se afinó, se inclina lo que se movió
   vec3 v=p-uOjo;float ds=length(v),z=p.y/1.75,cerca=1.-smoothstep(4.,16.,ds);
   float grano=F(p.xz*7.),mancha=F(p.xz*1.3+3.);
   // Sombra de las montañas (precalculada) y de las nubes que sí están en el campo.
-  float so=texture(tSombra,t).r;
-  vec2 q=p.xz+uLuz.xz*(BASE-p.y)/max(uLuz.y,.22);float cob=campo(q).b*uCapa.x;
-  so*=1.-.62*smoothstep(1.-cob,1.-cob+.42,F(q*.55+vec2(uT*.012,uT*.004))*1.5-.25)*step(.01,cob);
+  float so=texture(tSombra,t).r*viaNube(p);
   float l=max(dot(n,uLuz),0.)*so,lisa=l;
   vec3 b=mix(vec3(.12,.235,.10),vec3(.26,.37,.145),mancha*.9);
   b=mix(b,vec3(.080,.165,.090),smoothstep(2.0,2.7,z+mancha*.5));
@@ -181,13 +164,12 @@ void main(){
   vec2 ta=(p.xz-uAmplia.xy)/uAmplia.z,tf=(p.xz-uFina.xy)/uFina.z;
   float da=uAmplia.w*(1.-smoothstep(.44,.5,max(abs(ta.x-.5),abs(ta.y-.5)))),df=uFina.w*(1.-smoothstep(.44,.5,max(abs(tf.x-.5),abs(tf.y-.5))));
   vec4 calle=mix(texture(tAmplia,ta)*da,texture(tFina,tf),df);float detalle=max(da,df);
-  // Vías en 3D: bajo la malla y sobre los túneles no va la calle pintada; de lejos, las principales en claro.
-  vec4 z3=v3dZona(p.xz);vec2 lj=texture(tLejos,t).rg;float quita=max(z3.r,lj.g),linea=lj.r*smoothstep(5.,13.,ds)*(1.-z3.a)*step(-.5,uV3d.w);calle*=1.-quita;via*=1.-quita;b*=1.-.42*z3.g;b=mix(b,vec3(.82,.76,.62),linea*.8);via=max(via,linea*.5);
+  // Vías en 3D: donde va la malla no se pinta esa misma vía; de lejos, las principales en claro.
+  vec4 z3=v3dZona(p.xz);vec2 lj=texture(tLejos,t).rg;float linea=lj.r*smoothstep(5.,13.,ds)*(1.-z3.a)*step(-.5,uV3d.w);via*=(1.-max(z3.r,lj.g))*(1.-detalle);b*=1.-.42*z3.g;b=mix(b,vec3(.82,.76,.62),linea*.8);via=max(via,linea*.5);
   b=mix(b,mix(vec3(.70,.67,.61),vec3(.40,.40,.40),cerca),mix(via*.28,smoothstep(.35,.8,via)*.75,cerca)*(1.-detalle));
-  b=mix(b,vec3(.60,.58,.54),calle.r*.85);vec3 brea=vec3(.215,.22,.235)*(.92+.16*grano);if(uFotos>.5&&ds<1.6)brea*=mix(vec3(1.),texture(tFotos,vec3(p.xz*240.,2.)).rgb/vec3(0.355,0.352,0.332),(1.-smoothstep(.3,1.6,ds))*.8);b=mix(b,brea,calle.g*.94);b=mix(b,vec3(.86,.80,.58),calle.b*.8);
-  via=mix(via,max(calle.a,calle.g*.66),detalle);
+  vec4 pintada=viaPintada(p,ds,calle,tf,df,z3.a,ciudad,so,z3.g);
   // Agua: canal verde de la textura de calles. De lejos se ensancha un poco para que el río no se pierda.
-  float rio=max(texture(tCalles,t).g,textureLod(tCalles,t,1.6).g*1.7*smoothstep(8.,30.,ds)),agua=smoothstep(.20,.55,rio)*(1.-calle.r*smoothstep(.0,.2,calle.r)); // las vías pasan por encima: son los puentes
+  float rio=max(texture(tCalles,t).g,textureLod(tCalles,t,1.6).g*1.7*smoothstep(8.,30.,ds)),agua=smoothstep(.20,.55,rio)*(1.-max(pintada.a,smoothstep(.0,.2,calle.r)*calle.r)); // las vías pasan por encima: son los puentes
   vec3 hondo=mix(vec3(.10,.15,.15),vec3(.27,.31,.25),uDia); // ríos turbios de montaña, no celestes
   // Corriente: el dibujo del agua se desliza hacia donde corre el río (canal azul). Dos fases alternas evitan que se estire.
   float onda=0.;
@@ -203,7 +185,7 @@ void main(){
     onda=smoothstep(.46,.74,onda)*(1.-smoothstep(12.,36.,ds));
   }
   b=mix(b,hondo*(.88+.34*onda),agua*.92);
-  l=mix(l,lisa,max(min(calle.r*1.6,1.),agua)); // la calzada y el agua no llevan la sombra del bosque
+  l=mix(l,lisa,agua); // el agua no lleva la sombra del bosque
   float ao=mix(.55,1.,g.z);
   vec3 c=b*(uLuzColor*l+uAmbiente*(.55+.45*n.y)*ao);
   float lejos=smoothstep(3.,24.,ds);
@@ -211,8 +193,9 @@ void main(){
   vec3 mira=v/ds,refleja=vec3(mira.x,max(abs(mira.y),.06),mira.z);
   c=mix(c,cielo(normalize(refleja))*.85,agua*(.12+.46*pow(1.-abs(mira.y),3.)));
   c+=agua*onda*(uLuzColor*.05+uAmbiente*.05+uNoche*vec3(.03,.045,.07));
-  c=pintaLluvia(c,p.xz,.50+.42*n.y*mix(.62,1.,uDia)*(.55+.45*so),.60);
-  c+=destello(p.xz,26.)*(.30+.7*n.y)*.8;
+  c=mix(c,pintada.rgb,pintada.a);
+  c=pintaLluvia(c,p.xz,mix(.50+.42*n.y*mix(.62,1.,uDia)*(.55+.45*so),.92,pintada.a),mix(.60,.55,pintada.a));
+  c+=destello(p.xz,26.)*mix((.30+.7*n.y)*.8,.5,pintada.a);
   c=neblina(c,v,ds);
   o=vec4(fin(c),1.);}`],
 
@@ -460,5 +443,5 @@ void main(){
   o=vec4(forma,smoothstep(0.,1.,smoothstep(.12,.78,detalle)),0.,1.);}`],
 };
 
-export const TROZOS = { COLOR, PINTA_LLUVIA };
+export const TROZOS = { COLOR, PINTA_LLUVIA, VIA };
 export const fuente = (texto) => CABEZA + COMUN + texto;

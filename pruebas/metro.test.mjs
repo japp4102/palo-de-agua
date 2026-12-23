@@ -1,6 +1,7 @@
 import test from 'node:test'; import assert from 'node:assert/strict'; import { readFileSync } from 'node:fs';
 import { BUS, carril, cierraArvi, crearMetro, festivos, horarioEspecial, mediaCalzada } from '../docs/metro.js';
 import { textosDe } from '../docs/escena/idioma.js'; import * as N from '../docs/nucleo.js';
+import { BYTES, mediaDe, tramoDe } from '../docs/escena/calle.js'; import { aX, aZ } from '../docs/escena/geo.js';
 const M = crearMetro(JSON.parse(readFileSync(new URL('../docs/geo/metro.json', import.meta.url))));
 const t = (s) => Date.parse(`${s}-05:00`); const L = (id) => M.lineas.findIndex((l) => l.id === id);
 const cuenta = (ms, id) => M.vehiculos(ms).filter((v) => v.l === L(id)).length;
@@ -91,7 +92,8 @@ function cuadro(x, z) {
     const r = [];
     try {
       const b = readFileSync(new URL(`../docs/geo/vias/${clave}.bin`, import.meta.url));
-      for (let i = 0; i + 10 <= b.length; i += 10) r.push([b.readUInt16LE(i) / 65535 * ANCHO, b.readUInt16LE(i + 2) / 65535 * ALTO, b.readUInt16LE(i + 4) / 65535 * ANCHO, b.readUInt16LE(i + 6) / 65535 * ALTO, [3.2, 5, 7.5][b[i + 8]]]);
+      const d = new DataView(b.buffer, b.byteOffset, b.byteLength);
+      for (let i = 0; i + BYTES <= b.length; i += BYTES) { const t = tramoDe(d, i); r.push([(t.ax - aX(-75.92)) * 1000, (t.az - aZ(6.62)) * 1000, (t.bx - aX(-75.92)) * 1000, (t.bz - aZ(6.62)) * 1000, mediaDe(t.clase, t.ancho).calzada]); }
     } catch { /* cuadro sin calles */ }
     cuadros.set(clave, r);
   }
@@ -109,14 +111,14 @@ function fuera([x, z]) {
 test('los buses van dentro de la calzada dibujada, salvo en los tramos marcados sin calle', () => {
   assert.equal(buses.length, 6);
   for (const { p, linea } of buses) {
-    let sin = 0; let peor = -1e9;
+    let sin = 0; let peor = -1e9; let roza = 0;
     for (let i = 0; i + 1 < p.length; i += 1) {
       const a = aMetros(p[i]); const b = aMetros(p[i + 1]); const l = Math.hypot(b[0] - a[0], b[1] - a[1]);
       if (!p[i].calle) { sin += l; continue; }
-      for (let k = 0, n = Math.max(1, Math.ceil(l / 5)); k <= n; k += 1) peor = Math.max(peor, fuera([a[0] + ((b[0] - a[0]) * k) / n, a[1] + ((b[1] - a[1]) * k) / n]));
+      for (let k = 0, n = Math.max(1, Math.ceil(l / 5)); k <= n; k += 1) { const d = fuera([a[0] + ((b[0] - a[0]) * k) / n, a[1] + ((b[1] - a[1]) * k) / n]); peor = Math.max(peor, d); if (d > 1.3) roza += l / n; }
     }
-    console.log(linea.id, 'sin calle', Math.round(sin), 'm; peor', peor.toFixed(1));
-    assert.ok(peor <= 1.3, `${linea.id}: ${peor} m fuera`); // 1,3 m: los cuadros redondean a 1,2 m
+    console.log(linea.id, 'sin calle', Math.round(sin), 'm; peor', peor.toFixed(1), 'a más de 1,3 m del borde', Math.round(roza), 'm');
+    assert.ok(peor <= 2.2 && roza <= 40, `${linea.id}: ${peor} m fuera, ${roza} m`); // la calle pintada usa la planta suavizada de la vía en 3D; el trazo del bus, la de OpenStreetMap
     assert.ok(sin <= (linea.id === 'O' ? 900 : 400), `${linea.id}: ${sin} m sin calle`); // tope: que la lista no tape un mal ajuste
   }
 });
